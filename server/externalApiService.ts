@@ -117,6 +117,9 @@ export interface ApiRequestLogEntry {
   queryNumber: string;
   providerStatus: ProviderStatus;
   httpStatus: number;
+  messageCode?: string | null;
+  providerStatusCode?: string | number | null;
+  providerOrderId?: string | null;
   charged: boolean | null;
   cached: boolean;
   deduplicated: boolean;
@@ -127,14 +130,74 @@ export interface ApiRequestLogEntry {
   message: string;
 }
 
-// ============================================================================
-// Way2API Configuration (API Key strictly read from server environment secrets)
-// ============================================================================
-const WAY2API_RC_ENDPOINT =
-  process.env.WAY2API_RC_URL || 'https://app.way2api.com/api/v1/rc/text-pdf';
-const WAY2API_DL_ENDPOINT =
-  process.env.WAY2API_DL_URL || 'https://app.way2api.com/api/v1/driving-license/text-pdf';
-const WAY2API_TIMEOUT_MS = Number(process.env.WAY2API_TIMEOUT_MS) || 20000;
+export type Way2ApiErrorCode =
+  | 'WAY2API_KEY_NOT_CONFIGURED'
+  | 'WAY2API_MISSING_API_KEY'
+  | 'WAY2API_INVALID_API_KEY'
+  | 'WAY2API_NO_API_ACCESS'
+  | 'WAY2API_INSUFFICIENT_BALANCE'
+  | 'WAY2API_ENDPOINT_NOT_FOUND'
+  | 'WAY2API_VALIDATION_ERROR'
+  | 'WAY2API_RATE_LIMITED'
+  | 'WAY2API_PROVIDER_UNAVAILABLE'
+  | 'WAY2API_TIMEOUT'
+  | 'WAY2API_NETWORK_ERROR'
+  | 'WAY2API_UPSTREAM_ERROR';
+
+export interface Way2ApiUpstreamDiagnostic {
+  event: 'way2api_upstream_response';
+  serviceType: 'vehicle' | 'dl';
+  envVarPresent: boolean;
+  authHeaderConfigured: boolean;
+  endpointPath: string;
+  upstreamHttpStatus: number;
+  providerMessageCode: string | null;
+  providerStatusCode: string | number | null;
+  providerOrderId: string | null;
+  charged: boolean | null;
+  correlationId: string;
+  durationMs: number;
+  outcome: string;
+}
+
+export class Way2ApiUpstreamError extends Error {
+  readonly code: Way2ApiErrorCode;
+  readonly publicErrorCode: string;
+  readonly clientHttpStatus: number;
+  readonly upstreamHttpStatus: number;
+  readonly messageCode: string | null;
+  readonly providerStatusCode: string | number | null;
+  readonly providerOrderId: string | null;
+  readonly charged: boolean | null;
+  readonly correlationId: string;
+  readonly publicMessage: string;
+
+  constructor(params: {
+    code: Way2ApiErrorCode;
+    publicErrorCode: string;
+    clientHttpStatus: number;
+    upstreamHttpStatus: number;
+    messageCode: string | null;
+    providerStatusCode: string | number | null;
+    providerOrderId: string | null;
+    charged: boolean | null;
+    correlationId: string;
+    publicMessage: string;
+  }) {
+    super(`${params.code}: ${params.publicMessage}`);
+    this.name = 'Way2ApiUpstreamError';
+    this.code = params.code;
+    this.publicErrorCode = params.publicErrorCode;
+    this.clientHttpStatus = params.clientHttpStatus;
+    this.upstreamHttpStatus = params.upstreamHttpStatus;
+    this.messageCode = params.messageCode;
+    this.providerStatusCode = params.providerStatusCode;
+    this.providerOrderId = params.providerOrderId;
+    this.charged = params.charged;
+    this.correlationId = params.correlationId;
+    this.publicMessage = params.publicMessage;
+  }
+}
 
 // Server-side response cache (prevents duplicate accidental paid API calls)
 // Successful lookups are cached for 30 minutes so Preview -> Admin Unlock uses 1 credit.
@@ -158,8 +221,47 @@ const inFlightDlRequests = new Map<string, Promise<LookupResult<DlFullRecord>>>(
 // In-memory ring buffer of sanitized server-side API request & billing logs
 const apiRequestLogs: ApiRequestLogEntry[] = [];
 
+// Optional fetch override strictly for deterministic unit testing with mocked upstream responses
+let customFetchImpl: typeof fetch | null = null;
+
+export function setWay2ApiFetchForTesting(fetchImpl: typeof fetch | null): void {
+  customFetchImpl = fetchImpl;
+  vehicleCache.clear();
+  dlCache.clear();
+  inFlightVehicleRequests.clear();
+  inFlightDlRequests.clear();
+}
+
 function getWay2ApiKey(): string {
   return getVahanEnvConfig().apiKey;
+}
+
+function extractEndpointPath(endpointUrl: string): string {
+  try {
+    return new URL(endpointUrl).pathname;
+  } catch {
+    return endpointUrl.startsWith('/') ? endpointUrl.split('?')[0] : '/unknown';
+  }
+}
+
+function sanitizeProviderPublicMessage(rawMessage: string, fallback: string): string {
+  const cleaned = rawMessage
+    .replace(/\bway\s*2\s*api\b/gi, 'VahanJankari')
+    .replace(/Bearer\s+\S+/gi, '[REDACTED]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 220);
+  return cleaned || fallback;
+}
+
+function createCorrelationId(serviceType: 'vehicle' | 'dl'): string {
+  const prefix = serviceType === 'vehicle' ? 'VJ-RC' : 'VJ-DL';
+  return `${prefix}-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
+}
+
+function emitSafeUpstreamDiagnostic(diag: Way2ApiUpstreamDiagnostic): void {
+  const level = diag.upstreamHttpStatus >= 400 || diag.upstreamHttpStatus === 0 ? 'warn' : 'log';
+  console[level]('[VahanJankari Way2API Diagnostic]', JSON.stringify(diag));
 }
 
 export function getPortalMode(): PortalMode {
@@ -178,11 +280,11 @@ function recordApiLog(entry: Omit<ApiRequestLogEntry, 'logId' | 'timestamp' | 'p
     apiRequestLogs.length = MAX_REQUEST_LOGS;
   }
 
-  // Concise, secret-free server console log for Hostinger / Cloud Run log streams
+  // Concise, secret-free & PII-free server console log
   const logOutcome =
     fullEntry.providerStatus === 'FAILED' ? 'no_match' : fullEntry.providerStatus.toLowerCase();
   console.log(
-    `[VahanJankari API] ${fullEntry.serviceType.toUpperCase()} ${fullEntry.queryNumber} | outcome=${logOutcome} | http=${fullEntry.httpStatus} | charged=${String(fullEntry.charged)} | cached=${fullEntry.cached} | dedup=${fullEntry.deduplicated} | pdf=${fullEntry.hasPdf} | ${fullEntry.durationMs}ms`,
+    `[VahanJankari API] ${fullEntry.serviceType.toUpperCase()} | outcome=${logOutcome} | http=${fullEntry.httpStatus} | messageCode=${fullEntry.messageCode ?? 'none'} | charged=${String(fullEntry.charged)} | cached=${fullEntry.cached} | dedup=${fullEntry.deduplicated} | pdf=${fullEntry.hasPdf} | corr=${fullEntry.requestId} | ${fullEntry.durationMs}ms`,
   );
 }
 
@@ -299,18 +401,23 @@ function readBooleanField(
   return null;
 }
 
-function extractWay2ApiEnvelope(
-  raw: Record<string, unknown>,
-  httpStatus = 200,
-): {
+export interface Way2ApiEnvelope {
   providerStatus: ProviderStatus;
   charged: boolean | null;
   message: string;
+  messageCode: string | null;
+  providerStatusCode: string | number | null;
+  orderId: string | null;
   requestId: string;
   dataObj: Record<string, unknown>;
   resultObj: Record<string, unknown>;
   pdfUrl: string;
-} {
+}
+
+export function extractWay2ApiEnvelope(
+  raw: Record<string, unknown>,
+  httpStatus = 200,
+): Way2ApiEnvelope {
   const dataObj = isRecord(raw.data) ? raw.data : {};
   const resultObj = isRecord(dataObj.result)
     ? dataObj.result
@@ -325,6 +432,29 @@ function extractWay2ApiEnvelope(
     ['status', 'transaction_status', 'txn_status', 'api_status'],
     '',
   ).toUpperCase();
+
+  const rawMessageCode = readStr(
+    [raw, dataObj, resultObj],
+    ['message_code', 'error_code', 'code'],
+    '',
+  ).toUpperCase();
+  const messageCode = rawMessageCode || null;
+
+  let providerStatusCode: string | number | null = null;
+  for (const src of [raw, dataObj]) {
+    const sc = src.status_code ?? src.statusCode;
+    if (typeof sc === 'number' && Number.isFinite(sc)) {
+      providerStatusCode = sc;
+      break;
+    }
+    if (typeof sc === 'string' && sc.trim()) {
+      providerStatusCode = sc.trim();
+      break;
+    }
+  }
+
+  const rawOrderId = readStr([raw, dataObj, resultObj], ['order_id', 'orderId'], '');
+  const orderId = rawOrderId || null;
 
   let providerStatus: ProviderStatus = 'ERROR';
   if (
@@ -371,7 +501,7 @@ function extractWay2ApiEnvelope(
 
   const requestId = readStr(
     [raw, dataObj, resultObj],
-    ['request_id', 'transaction_id', 'client_id', 'reference_id', 'txn_id', 'id'],
+    ['order_id', 'request_id', 'transaction_id', 'client_id', 'reference_id', 'txn_id', 'id'],
     `W2A-${Date.now().toString(36).toUpperCase()}`,
   );
 
@@ -394,11 +524,137 @@ function extractWay2ApiEnvelope(
     providerStatus,
     charged,
     message,
+    messageCode,
+    providerStatusCode,
+    orderId,
     requestId,
     dataObj,
     resultObj,
     pdfUrl,
   };
+}
+
+/**
+ * Classifies non-success HTTP status codes from Way2API according to official documentation
+ * without collapsing distinct failures (401/402/403/404/422/429/503) into a single auth error.
+ */
+export function classifyWay2ApiHttpError(params: {
+  serviceType: 'vehicle' | 'dl';
+  httpStatus: number;
+  env: Way2ApiEnvelope;
+  correlationId: string;
+}): Way2ApiUpstreamError | null {
+  const { serviceType, httpStatus, env, correlationId } = params;
+  const serviceLabel = serviceType === 'vehicle' ? 'RC' : 'DL';
+  const msgCode = (env.messageCode || '').toUpperCase();
+  const baseFields = {
+    upstreamHttpStatus: httpStatus,
+    messageCode: env.messageCode,
+    providerStatusCode: env.providerStatusCode,
+    providerOrderId: env.orderId,
+    charged: env.charged,
+    correlationId,
+  };
+
+  if (httpStatus === 401 || msgCode === 'MISSING_API_KEY' || msgCode === 'INVALID_API_KEY') {
+    if (msgCode === 'MISSING_API_KEY') {
+      return new Way2ApiUpstreamError({
+        ...baseFields,
+        code: 'WAY2API_MISSING_API_KEY',
+        publicErrorCode: 'VERIFICATION_AUTH_ERROR',
+        clientHttpStatus: 503,
+        publicMessage:
+          'VahanJankari verification service did not receive server authentication credentials. Please check server environment configuration.',
+      });
+    }
+    return new Way2ApiUpstreamError({
+      ...baseFields,
+      code: 'WAY2API_INVALID_API_KEY',
+      publicErrorCode: 'VERIFICATION_AUTH_ERROR',
+      clientHttpStatus: 502,
+      publicMessage:
+        'VahanJankari verification service authentication failed. Please check the server API key and IP whitelist configuration.',
+    });
+  }
+
+  if (httpStatus === 403 || msgCode === 'NO_API_ACCESS') {
+    return new Way2ApiUpstreamError({
+      ...baseFields,
+      code: 'WAY2API_NO_API_ACCESS',
+      publicErrorCode: 'VERIFICATION_ACCESS_DENIED',
+      clientHttpStatus: 502,
+      publicMessage: `VahanJankari ${serviceLabel} verification access is not enabled for this server account. Please verify API plan permissions.`,
+    });
+  }
+
+  if (httpStatus === 402 || msgCode === 'INSUFFICIENT_BALANCE') {
+    return new Way2ApiUpstreamError({
+      ...baseFields,
+      code: 'WAY2API_INSUFFICIENT_BALANCE',
+      publicErrorCode: 'VERIFICATION_BILLING_ERROR',
+      clientHttpStatus: 402,
+      publicMessage: `VahanJankari ${serviceLabel} verification service is temporarily unavailable due to wallet credit limit. Please try again later.`,
+    });
+  }
+
+  if (httpStatus === 404) {
+    const looksLikeEndpointError =
+      msgCode === 'ENDPOINT_NOT_FOUND' ||
+      msgCode === 'ROUTE_NOT_FOUND' ||
+      /cannot\s+post|route\s+.*not\s+found|endpoint\s+.*not\s+found|url\s+not\s+found|path\s+not\s+found|<html|<!doctype/i.test(
+        env.message,
+      ) ||
+      (!msgCode && !env.orderId && env.charged === null);
+
+    if (looksLikeEndpointError) {
+      return new Way2ApiUpstreamError({
+        ...baseFields,
+        code: 'WAY2API_ENDPOINT_NOT_FOUND',
+        publicErrorCode: 'VERIFICATION_ENDPOINT_ERROR',
+        clientHttpStatus: 502,
+        publicMessage: `VahanJankari ${serviceLabel} verification endpoint could not be reached. Please check server endpoint configuration.`,
+      });
+    }
+    // Domain record-not-found (e.g. 404 NOT_FOUND from Way2API) is handled as found: false while preserving charged
+    return null;
+  }
+
+  if (httpStatus === 422) {
+    const fallbackValidationMsg =
+      serviceType === 'vehicle'
+        ? 'Invalid vehicle registration number format. Please check and try again.'
+        : 'Invalid driving licence number or Date of Birth format (DD/MM/YYYY). Please check and try again.';
+    return new Way2ApiUpstreamError({
+      ...baseFields,
+      code: 'WAY2API_VALIDATION_ERROR',
+      publicErrorCode: 'VERIFICATION_VALIDATION_ERROR',
+      clientHttpStatus: 422,
+      publicMessage: sanitizeProviderPublicMessage(env.message, fallbackValidationMsg),
+    });
+  }
+
+  if (httpStatus === 429 || msgCode === 'RATE_LIMITED') {
+    return new Way2ApiUpstreamError({
+      ...baseFields,
+      code: 'WAY2API_RATE_LIMITED',
+      publicErrorCode: 'VERIFICATION_RATE_LIMITED',
+      clientHttpStatus: 429,
+      publicMessage:
+        'VahanJankari verification service is receiving too many requests right now. Please wait a moment and try again.',
+    });
+  }
+
+  if (httpStatus === 503 || httpStatus >= 500 || msgCode === 'PROVIDER_UNAVAILABLE') {
+    return new Way2ApiUpstreamError({
+      ...baseFields,
+      code: 'WAY2API_PROVIDER_UNAVAILABLE',
+      publicErrorCode: 'VERIFICATION_SERVICE_UNAVAILABLE',
+      clientHttpStatus: 503,
+      publicMessage: `VahanJankari ${serviceLabel} verification service is temporarily unavailable. Please try again shortly.`,
+    });
+  }
+
+  return null;
 }
 
 function formatVehicleClasses(resultObj: Record<string, unknown>, dataObj: Record<string, unknown>): string {
@@ -471,21 +727,59 @@ function formatAddress(resultObj: Record<string, unknown>, keys: string[]): stri
 }
 
 async function callWay2Api(
-  endpoint: string,
+  serviceType: 'vehicle' | 'dl',
   body: Record<string, string>,
-): Promise<{ httpStatus: number; json: Record<string, unknown> }> {
-  const apiKey = getWay2ApiKey();
+  correlationId: string,
+): Promise<{
+  httpStatus: number;
+  json: Record<string, unknown>;
+  endpointPath: string;
+  envVarPresent: boolean;
+  authHeaderConfigured: boolean;
+}> {
+  const cfg = getVahanEnvConfig();
+  const endpoint = serviceType === 'vehicle' ? cfg.rcUrl : cfg.dlUrl;
+  const endpointPath = extractEndpointPath(endpoint);
+  const apiKey = cfg.apiKey;
+  const envVarPresent = cfg.configured;
+  const authHeaderConfigured = Boolean(apiKey);
+
   if (!apiKey) {
-    throw new Error(
-      'WAY2API_KEY_NOT_CONFIGURED: VahanJankari verification API key is not configured on the server yet.',
-    );
+    emitSafeUpstreamDiagnostic({
+      event: 'way2api_upstream_response',
+      serviceType,
+      envVarPresent: false,
+      authHeaderConfigured: false,
+      endpointPath,
+      upstreamHttpStatus: 0,
+      providerMessageCode: 'MISSING_API_KEY',
+      providerStatusCode: null,
+      providerOrderId: null,
+      charged: false,
+      correlationId,
+      durationMs: 0,
+      outcome: 'missing_env_key',
+    });
+    throw new Way2ApiUpstreamError({
+      code: 'WAY2API_KEY_NOT_CONFIGURED',
+      publicErrorCode: 'WAY2API_KEY_NOT_CONFIGURED',
+      clientHttpStatus: 503,
+      upstreamHttpStatus: 0,
+      messageCode: 'MISSING_API_KEY',
+      providerStatusCode: null,
+      providerOrderId: null,
+      charged: false,
+      correlationId,
+      publicMessage: 'VahanJankari verification API key is not configured on the server yet.',
+    });
   }
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), WAY2API_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
+  const activeFetch = customFetchImpl || fetch;
 
   try {
-    const response = await fetch(endpoint, {
+    const response = await activeFetch(endpoint, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -510,14 +804,70 @@ async function callWay2Api(
       };
     }
 
-    return { httpStatus: response.status, json };
+    return {
+      httpStatus: response.status,
+      json,
+      endpointPath,
+      envVarPresent,
+      authHeaderConfigured,
+    };
   } catch (err) {
     if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('WAY2API_TIMEOUT: VahanJankari verification timed out. Please retry in a moment.');
+      emitSafeUpstreamDiagnostic({
+        event: 'way2api_upstream_response',
+        serviceType,
+        envVarPresent,
+        authHeaderConfigured,
+        endpointPath,
+        upstreamHttpStatus: 0,
+        providerMessageCode: 'TIMEOUT',
+        providerStatusCode: null,
+        providerOrderId: null,
+        charged: null,
+        correlationId,
+        durationMs: cfg.timeoutMs,
+        outcome: 'timeout',
+      });
+      throw new Way2ApiUpstreamError({
+        code: 'WAY2API_TIMEOUT',
+        publicErrorCode: 'VERIFICATION_TIMEOUT',
+        clientHttpStatus: 504,
+        upstreamHttpStatus: 0,
+        messageCode: 'TIMEOUT',
+        providerStatusCode: null,
+        providerOrderId: null,
+        charged: null,
+        correlationId,
+        publicMessage: 'VahanJankari verification timed out. Please retry in a moment.',
+      });
     }
-    throw new Error(
-      err instanceof Error ? `WAY2API_NETWORK_ERROR: ${err.message}` : 'VahanJankari verification connection failed.',
-    );
+    emitSafeUpstreamDiagnostic({
+      event: 'way2api_upstream_response',
+      serviceType,
+      envVarPresent,
+      authHeaderConfigured,
+      endpointPath,
+      upstreamHttpStatus: 0,
+      providerMessageCode: 'NETWORK_ERROR',
+      providerStatusCode: null,
+      providerOrderId: null,
+      charged: null,
+      correlationId,
+      durationMs: 0,
+      outcome: 'network_error',
+    });
+    throw new Way2ApiUpstreamError({
+      code: 'WAY2API_NETWORK_ERROR',
+      publicErrorCode: 'VERIFICATION_UPSTREAM_ERROR',
+      clientHttpStatus: 502,
+      upstreamHttpStatus: 0,
+      messageCode: 'NETWORK_ERROR',
+      providerStatusCode: null,
+      providerOrderId: null,
+      charged: null,
+      correlationId,
+      publicMessage: 'VahanJankari verification connection failed. Please retry shortly.',
+    });
   } finally {
     clearTimeout(timer);
   }
@@ -593,8 +943,8 @@ export async function lookupFullVehicleRecord(
       };
       recordApiLog({
         serviceType: 'vehicle',
-        endpoint: WAY2API_RC_ENDPOINT,
-        queryNumber: registrationNumber,
+        endpoint: '/api/vehicle/search',
+        queryNumber: maskIdentifier(registrationNumber),
         providerStatus: hit.providerStatus,
         httpStatus: 200,
         charged: false,
@@ -616,8 +966,8 @@ export async function lookupFullVehicleRecord(
     const shared = await existingFlight;
     recordApiLog({
       serviceType: 'vehicle',
-      endpoint: WAY2API_RC_ENDPOINT,
-      queryNumber: registrationNumber,
+      endpoint: '/api/vehicle/search',
+      queryNumber: maskIdentifier(registrationNumber),
       providerStatus: shared.providerStatus,
       httpStatus: 200,
       charged: false,
@@ -635,56 +985,79 @@ export async function lookupFullVehicleRecord(
   // 3. Execute live server-side POST to Way2API
   const flightPromise = (async (): Promise<LookupResult<VehicleFullRecord>> => {
     const startedAt = Date.now();
+    const correlationId = createCorrelationId('vehicle');
     try {
-      const { httpStatus, json } = await callWay2Api(WAY2API_RC_ENDPOINT, {
-        rc_number: registrationNumber,
-      });
+      const { httpStatus, json, endpointPath, envVarPresent, authHeaderConfigured } =
+        await callWay2Api(
+          'vehicle',
+          {
+            rc_number: registrationNumber,
+          },
+          correlationId,
+        );
       const durationMs = Date.now() - startedAt;
       const env = extractWay2ApiEnvelope(json, httpStatus);
 
-      // Handle explicit auth / billing / rate-limit HTTP errors cleanly
-      if (httpStatus === 401 || httpStatus === 403) {
-        const msg =
-          'VahanJankari verification service authentication failed. Please check the server API key and IP whitelist configuration.';
-        recordApiLog({
-          serviceType: 'vehicle',
-          endpoint: '/api/vehicle/search',
-          queryNumber: registrationNumber,
-          providerStatus: 'ERROR',
-          httpStatus,
-          charged: env.charged ?? false,
-          cached: false,
-          deduplicated: false,
-          hasPdf: false,
-          durationMs,
-          actorUid,
-          requestId: env.requestId,
-          message: msg,
-        });
-        throw new Error(`WAY2API_AUTH_ERROR: ${msg}`);
-      }
+      const classifiedError = classifyWay2ApiHttpError({
+        serviceType: 'vehicle',
+        httpStatus,
+        env,
+        correlationId,
+      });
 
-      if (httpStatus === 402) {
-        const msg = 'VahanJankari RC verification service is temporarily unavailable due to credit limit. Please try again later.';
+      if (classifiedError) {
+        emitSafeUpstreamDiagnostic({
+          event: 'way2api_upstream_response',
+          serviceType: 'vehicle',
+          envVarPresent,
+          authHeaderConfigured,
+          endpointPath,
+          upstreamHttpStatus: httpStatus,
+          providerMessageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
+          correlationId,
+          durationMs,
+          outcome: classifiedError.code,
+        });
         recordApiLog({
           serviceType: 'vehicle',
-          endpoint: '/api/vehicle/search',
-          queryNumber: registrationNumber,
+          endpoint: endpointPath,
+          queryNumber: maskIdentifier(registrationNumber),
           providerStatus: 'ERROR',
           httpStatus,
-          charged: env.charged ?? false,
+          messageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: env.requestId,
-          message: msg,
+          requestId: correlationId,
+          message: classifiedError.publicMessage,
         });
-        throw new Error(`WAY2API_BILLING_ERROR: ${msg}`);
+        throw classifiedError;
       }
 
       if (env.providerStatus === 'PENDING' || httpStatus === 202) {
+        emitSafeUpstreamDiagnostic({
+          event: 'way2api_upstream_response',
+          serviceType: 'vehicle',
+          envVarPresent,
+          authHeaderConfigured,
+          endpointPath,
+          upstreamHttpStatus: httpStatus,
+          providerMessageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
+          correlationId,
+          durationMs,
+          outcome: 'PENDING',
+        });
         const pendingRes: LookupResult<VehicleFullRecord> = {
           found: false,
           mode: 'production',
@@ -692,10 +1065,12 @@ export async function lookupFullVehicleRecord(
           charged: env.charged,
           cached: false,
           deduplicated: false,
-          requestId: env.requestId,
+          requestId: correlationId,
           message:
-            env.message ||
-            'RC verification is currently PENDING with the registry. Please try again in 15–30 seconds.',
+            sanitizeProviderPublicMessage(
+              env.message,
+              'RC verification is currently PENDING with the registry. Please try again in 15–30 seconds.',
+            ),
         };
         setBoundedCache(vehicleCache, cacheKey, {
           result: pendingRes,
@@ -703,17 +1078,20 @@ export async function lookupFullVehicleRecord(
         });
         recordApiLog({
           serviceType: 'vehicle',
-          endpoint: WAY2API_RC_ENDPOINT,
-          queryNumber: registrationNumber,
+          endpoint: endpointPath,
+          queryNumber: maskIdentifier(registrationNumber),
           providerStatus: 'PENDING',
           httpStatus,
+          messageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
           charged: env.charged,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: env.requestId,
+          requestId: correlationId,
           message: pendingRes.message || 'Pending',
         });
         return pendingRes;
@@ -747,6 +1125,21 @@ export async function lookupFullVehicleRecord(
       if (env.providerStatus !== 'SUCCESS' || httpStatus >= 400 || !hasData) {
         const failedStatus: ProviderStatus =
           env.providerStatus === 'FAILED' ? 'FAILED' : httpStatus >= 500 ? 'ERROR' : 'FAILED';
+        emitSafeUpstreamDiagnostic({
+          event: 'way2api_upstream_response',
+          serviceType: 'vehicle',
+          envVarPresent,
+          authHeaderConfigured,
+          endpointPath,
+          upstreamHttpStatus: httpStatus,
+          providerMessageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
+          correlationId,
+          durationMs,
+          outcome: failedStatus,
+        });
         const failRes: LookupResult<VehicleFullRecord> = {
           found: false,
           mode: 'production',
@@ -754,10 +1147,11 @@ export async function lookupFullVehicleRecord(
           charged: env.charged,
           cached: false,
           deduplicated: false,
-          requestId: env.requestId,
-          message:
-            env.message ||
+          requestId: correlationId,
+          message: sanitizeProviderPublicMessage(
+            env.message,
             'No vehicle registration record was found for this registration number.',
+          ),
         };
         setBoundedCache(vehicleCache, cacheKey, {
           result: failRes,
@@ -765,21 +1159,40 @@ export async function lookupFullVehicleRecord(
         });
         recordApiLog({
           serviceType: 'vehicle',
-          endpoint: WAY2API_RC_ENDPOINT,
-          queryNumber: registrationNumber,
+          endpoint: endpointPath,
+          queryNumber: maskIdentifier(registrationNumber),
           providerStatus: failedStatus,
           httpStatus,
+          messageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
           charged: env.charged,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: env.requestId,
+          requestId: correlationId,
           message: failRes.message || 'Lookup failed',
         });
         return failRes;
       }
+
+      emitSafeUpstreamDiagnostic({
+        event: 'way2api_upstream_response',
+        serviceType: 'vehicle',
+        envVarPresent,
+        authHeaderConfigured,
+        endpointPath,
+        upstreamHttpStatus: httpStatus,
+        providerMessageCode: env.messageCode,
+        providerStatusCode: env.providerStatusCode,
+        providerOrderId: env.orderId,
+        charged: env.charged,
+        correlationId,
+        durationMs,
+        outcome: 'SUCCESS',
+      });
 
       const sources = [r, d];
       const insuranceValidUpto = readStr(sources, [
@@ -868,38 +1281,41 @@ export async function lookupFullVehicleRecord(
       recordApiLog({
         serviceType: 'vehicle',
         endpoint: '/api/vehicle/search',
-        queryNumber: registrationNumber,
+        queryNumber: maskIdentifier(registrationNumber),
         providerStatus: 'SUCCESS',
         httpStatus,
+        messageCode: env.messageCode,
+        providerStatusCode: env.providerStatusCode,
+        providerOrderId: env.orderId,
         charged: env.charged,
         cached: false,
         deduplicated: false,
         hasPdf: Boolean(env.pdfUrl),
         durationMs,
         actorUid,
-        requestId: env.requestId,
-        message: env.message || 'RC record retrieved successfully',
+        requestId: correlationId,
+        message: sanitizeProviderPublicMessage(env.message, 'RC record retrieved successfully'),
       });
 
       return successRes;
     } catch (err) {
       const durationMs = Date.now() - startedAt;
-      const msg = err instanceof Error ? err.message : 'VahanJankari RC lookup failed.';
-      if (!msg.startsWith('WAY2API_AUTH_ERROR:') && !msg.startsWith('WAY2API_BILLING_ERROR:')) {
+      if (!(err instanceof Way2ApiUpstreamError)) {
+        const msg = err instanceof Error ? err.message : 'VahanJankari RC lookup failed.';
         recordApiLog({
           serviceType: 'vehicle',
-          endpoint: WAY2API_RC_ENDPOINT,
-          queryNumber: registrationNumber,
+          endpoint: '/api/vehicle/search',
+          queryNumber: maskIdentifier(registrationNumber),
           providerStatus: 'ERROR',
-          httpStatus: msg.startsWith('WAY2API_KEY_NOT_CONFIGURED:') ? 503 : 502,
-          charged: false,
+          httpStatus: 502,
+          charged: null,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: `ERR-${Date.now().toString(36).toUpperCase()}`,
-          message: msg,
+          requestId: correlationId,
+          message: sanitizeProviderPublicMessage(msg, 'RC lookup failed.'),
         });
       }
       throw err;
@@ -932,8 +1348,8 @@ export async function lookupFullDlRecord(
       };
       recordApiLog({
         serviceType: 'dl',
-        endpoint: WAY2API_DL_ENDPOINT,
-        queryNumber: licenceNumber,
+        endpoint: '/api/dl/search',
+        queryNumber: maskIdentifier(licenceNumber),
         providerStatus: hit.providerStatus,
         httpStatus: 200,
         charged: false,
@@ -955,8 +1371,8 @@ export async function lookupFullDlRecord(
     const shared = await existingFlight;
     recordApiLog({
       serviceType: 'dl',
-      endpoint: WAY2API_DL_ENDPOINT,
-      queryNumber: licenceNumber,
+      endpoint: '/api/dl/search',
+      queryNumber: maskIdentifier(licenceNumber),
       providerStatus: shared.providerStatus,
       httpStatus: 200,
       charged: false,
@@ -974,56 +1390,80 @@ export async function lookupFullDlRecord(
   // 3. Execute live server-side POST to Way2API
   const flightPromise = (async (): Promise<LookupResult<DlFullRecord>> => {
     const startedAt = Date.now();
+    const correlationId = createCorrelationId('dl');
     try {
-      const { httpStatus, json } = await callWay2Api(WAY2API_DL_ENDPOINT, {
-        dl_number: licenceNumber,
-        dob: dobWay2ApiFormat,
-      });
+      const { httpStatus, json, endpointPath, envVarPresent, authHeaderConfigured } =
+        await callWay2Api(
+          'dl',
+          {
+            dl_number: licenceNumber,
+            dob: dobWay2ApiFormat,
+          },
+          correlationId,
+        );
       const durationMs = Date.now() - startedAt;
       const env = extractWay2ApiEnvelope(json, httpStatus);
 
-      if (httpStatus === 401 || httpStatus === 403) {
-        const msg =
-          'VahanJankari verification service authentication failed. Please check the server API key and IP whitelist configuration.';
-        recordApiLog({
-          serviceType: 'dl',
-          endpoint: '/api/dl/search',
-          queryNumber: licenceNumber,
-          providerStatus: 'ERROR',
-          httpStatus,
-          charged: env.charged ?? false,
-          cached: false,
-          deduplicated: false,
-          hasPdf: false,
-          durationMs,
-          actorUid,
-          requestId: env.requestId,
-          message: msg,
-        });
-        throw new Error(`WAY2API_AUTH_ERROR: ${msg}`);
-      }
+      const classifiedError = classifyWay2ApiHttpError({
+        serviceType: 'dl',
+        httpStatus,
+        env,
+        correlationId,
+      });
 
-      if (httpStatus === 402) {
-        const msg = 'VahanJankari DL verification service is temporarily unavailable due to credit limit. Please try again later.';
+      if (classifiedError) {
+        emitSafeUpstreamDiagnostic({
+          event: 'way2api_upstream_response',
+          serviceType: 'dl',
+          envVarPresent,
+          authHeaderConfigured,
+          endpointPath,
+          upstreamHttpStatus: httpStatus,
+          providerMessageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
+          correlationId,
+          durationMs,
+          outcome: classifiedError.code,
+        });
         recordApiLog({
           serviceType: 'dl',
-          endpoint: '/api/dl/search',
-          queryNumber: licenceNumber,
+          endpoint: endpointPath,
+          queryNumber: maskIdentifier(licenceNumber),
           providerStatus: 'ERROR',
           httpStatus,
-          charged: env.charged ?? false,
+          messageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: env.requestId,
-          message: msg,
+          requestId: correlationId,
+          message: classifiedError.publicMessage,
         });
-        throw new Error(`WAY2API_BILLING_ERROR: ${msg}`);
+        throw classifiedError;
       }
 
       if (env.providerStatus === 'PENDING' || httpStatus === 202) {
+        emitSafeUpstreamDiagnostic({
+          event: 'way2api_upstream_response',
+          serviceType: 'dl',
+          envVarPresent,
+          authHeaderConfigured,
+          endpointPath,
+          upstreamHttpStatus: httpStatus,
+          providerMessageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
+          correlationId,
+          durationMs,
+          outcome: 'PENDING',
+        });
         const pendingRes: LookupResult<DlFullRecord> = {
           found: false,
           mode: 'production',
@@ -1031,10 +1471,11 @@ export async function lookupFullDlRecord(
           charged: env.charged,
           cached: false,
           deduplicated: false,
-          requestId: env.requestId,
-          message:
-            env.message ||
+          requestId: correlationId,
+          message: sanitizeProviderPublicMessage(
+            env.message,
             'Driving Licence verification is currently PENDING with the registry. Please retry shortly.',
+          ),
         };
         setBoundedCache(dlCache, cacheKey, {
           result: pendingRes,
@@ -1042,17 +1483,20 @@ export async function lookupFullDlRecord(
         });
         recordApiLog({
           serviceType: 'dl',
-          endpoint: WAY2API_DL_ENDPOINT,
-          queryNumber: licenceNumber,
+          endpoint: endpointPath,
+          queryNumber: maskIdentifier(licenceNumber),
           providerStatus: 'PENDING',
           httpStatus,
+          messageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
           charged: env.charged,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: env.requestId,
+          requestId: correlationId,
           message: pendingRes.message || 'Pending',
         });
         return pendingRes;
@@ -1079,11 +1523,29 @@ export async function lookupFullDlRecord(
       if (env.providerStatus !== 'SUCCESS' || httpStatus >= 400 || !hasData) {
         const failedStatus: ProviderStatus =
           env.providerStatus === 'FAILED' ? 'FAILED' : httpStatus >= 500 ? 'ERROR' : 'FAILED';
+        emitSafeUpstreamDiagnostic({
+          event: 'way2api_upstream_response',
+          serviceType: 'dl',
+          envVarPresent,
+          authHeaderConfigured,
+          endpointPath,
+          upstreamHttpStatus: httpStatus,
+          providerMessageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
+          charged: env.charged,
+          correlationId,
+          durationMs,
+          outcome: failedStatus,
+        });
         const rawFailMsg = env.message.trim();
         const friendlyDlFailMsg =
           !rawFailMsg || /^verification failed\.?$/i.test(rawFailMsg)
             ? 'Driving licence verification failed — please double-check the DL number and exact Date of Birth (DD/MM/YYYY) printed on your licence.'
-            : rawFailMsg;
+            : sanitizeProviderPublicMessage(
+                rawFailMsg,
+                'Driving licence record could not be verified.',
+              );
         const failRes: LookupResult<DlFullRecord> = {
           found: false,
           mode: 'production',
@@ -1091,7 +1553,7 @@ export async function lookupFullDlRecord(
           charged: env.charged,
           cached: false,
           deduplicated: false,
-          requestId: env.requestId,
+          requestId: correlationId,
           message: friendlyDlFailMsg,
         };
         setBoundedCache(dlCache, cacheKey, {
@@ -1100,21 +1562,40 @@ export async function lookupFullDlRecord(
         });
         recordApiLog({
           serviceType: 'dl',
-          endpoint: WAY2API_DL_ENDPOINT,
-          queryNumber: licenceNumber,
+          endpoint: endpointPath,
+          queryNumber: maskIdentifier(licenceNumber),
           providerStatus: failedStatus,
           httpStatus,
+          messageCode: env.messageCode,
+          providerStatusCode: env.providerStatusCode,
+          providerOrderId: env.orderId,
           charged: env.charged,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: env.requestId,
+          requestId: correlationId,
           message: failRes.message || 'Lookup failed',
         });
         return failRes;
       }
+
+      emitSafeUpstreamDiagnostic({
+        event: 'way2api_upstream_response',
+        serviceType: 'dl',
+        envVarPresent,
+        authHeaderConfigured,
+        endpointPath,
+        upstreamHttpStatus: httpStatus,
+        providerMessageCode: env.messageCode,
+        providerStatusCode: env.providerStatusCode,
+        providerOrderId: env.orderId,
+        charged: env.charged,
+        correlationId,
+        durationMs,
+        outcome: 'SUCCESS',
+      });
 
       const sources = [r, d];
       const record: DlFullRecord = {
@@ -1185,38 +1666,41 @@ export async function lookupFullDlRecord(
       recordApiLog({
         serviceType: 'dl',
         endpoint: '/api/dl/search',
-        queryNumber: licenceNumber,
+        queryNumber: maskIdentifier(licenceNumber),
         providerStatus: 'SUCCESS',
         httpStatus,
+        messageCode: env.messageCode,
+        providerStatusCode: env.providerStatusCode,
+        providerOrderId: env.orderId,
         charged: env.charged,
         cached: false,
         deduplicated: false,
         hasPdf: Boolean(env.pdfUrl),
         durationMs,
         actorUid,
-        requestId: env.requestId,
-        message: env.message || 'DL record retrieved successfully',
+        requestId: correlationId,
+        message: sanitizeProviderPublicMessage(env.message, 'DL record retrieved successfully'),
       });
 
       return successRes;
     } catch (err) {
       const durationMs = Date.now() - startedAt;
-      const msg = err instanceof Error ? err.message : 'VahanJankari DL lookup failed.';
-      if (!msg.startsWith('WAY2API_AUTH_ERROR:') && !msg.startsWith('WAY2API_BILLING_ERROR:')) {
+      if (!(err instanceof Way2ApiUpstreamError)) {
+        const msg = err instanceof Error ? err.message : 'VahanJankari DL lookup failed.';
         recordApiLog({
           serviceType: 'dl',
-          endpoint: WAY2API_DL_ENDPOINT,
-          queryNumber: licenceNumber,
+          endpoint: '/api/dl/search',
+          queryNumber: maskIdentifier(licenceNumber),
           providerStatus: 'ERROR',
-          httpStatus: msg.startsWith('WAY2API_KEY_NOT_CONFIGURED:') ? 503 : 502,
-          charged: false,
+          httpStatus: 502,
+          charged: null,
           cached: false,
           deduplicated: false,
           hasPdf: false,
           durationMs,
           actorUid,
-          requestId: `ERR-${Date.now().toString(36).toUpperCase()}`,
-          message: msg,
+          requestId: correlationId,
+          message: sanitizeProviderPublicMessage(msg, 'DL lookup failed.'),
         });
       }
       throw err;

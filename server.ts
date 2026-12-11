@@ -39,6 +39,7 @@ import {
   getPortalMode,
   lookupFullDlRecord,
   lookupFullVehicleRecord,
+  Way2ApiUpstreamError,
 } from './server/externalApiService.ts';
 import {
   buildEchallanPreview,
@@ -589,6 +590,47 @@ app.set('trust proxy', 1);
     });
   });
 
+  const sendWay2ApiError = (
+    res: express.Response,
+    err: unknown,
+    fallbackMessage: string,
+    extraFields: Record<string, unknown> = {},
+  ): void => {
+    if (err instanceof Way2ApiUpstreamError) {
+      if (err.code === 'WAY2API_KEY_NOT_CONFIGURED') {
+        res.status(503).json({
+          ...extraFields,
+          ...buildMissingEnvError('WAY2API_API_KEY', {
+            code: 'WAY2API_KEY_NOT_CONFIGURED',
+            providerStatus: 'ERROR',
+          }),
+          charged: err.charged,
+          requestId: err.correlationId,
+        });
+        return;
+      }
+      res.status(err.clientHttpStatus).json({
+        ...extraFields,
+        error: err.publicErrorCode,
+        providerStatus: 'ERROR',
+        charged: err.charged,
+        requestId: err.correlationId,
+        message: err.publicMessage,
+      });
+      return;
+    }
+
+    const message = err instanceof Error ? err.message : fallbackMessage;
+    res.status(502).json({
+      ...extraFields,
+      error: 'VERIFICATION_UPSTREAM_ERROR',
+      providerStatus: 'ERROR',
+      message: message
+        .replace(/^[A-Z0-9_]+:\s*/, '')
+        .replace(/\bway\s*2\s*api\b|\bkwik\s*api\b/gi, 'VahanJankari'),
+    });
+  };
+
   // ---------------------------------------------------------------------------
   // 3. Vehicle Registration Search (Way2API RC) — Free Masked Preview
   // ---------------------------------------------------------------------------
@@ -645,32 +687,7 @@ app.set('trust proxy', 1);
         preview: buildVehiclePreview(result.record),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to fetch vehicle record.';
-      if (message.startsWith('WAY2API_KEY_NOT_CONFIGURED:')) {
-        res.status(503).json(
-          buildMissingEnvError('WAY2API_API_KEY', {
-            code: 'WAY2API_KEY_NOT_CONFIGURED',
-            providerStatus: 'ERROR',
-          }),
-        );
-        return;
-      }
-      const statusCode = message.startsWith('WAY2API_BILLING_ERROR:')
-        ? 402
-        : message.startsWith('WAY2API_AUTH_ERROR:')
-          ? 502
-          : 502;
-      const cleanCode = (message.split(':')[0] || 'UPSTREAM_API_ERROR').replace(
-        /^WAY2API_/i,
-        'VERIFICATION_',
-      );
-      res.status(statusCode).json({
-        error: cleanCode,
-        providerStatus: 'ERROR',
-        message: message
-          .replace(/^[A-Z0-9_]+:\s*/, '')
-          .replace(/\bway\s*2\s*api\b|\bkwik\s*api\b/gi, 'VahanJankari'),
-      });
+      sendWay2ApiError(res, err, 'Unable to fetch vehicle record.');
     }
   });
 
@@ -730,23 +747,7 @@ app.set('trust proxy', 1);
         preview: buildDlPreview(result.record),
       });
     } catch (err) {
-      const message = err instanceof Error ? err.message : 'Unable to fetch driving licence record.';
-      const statusCode = message.startsWith('WAY2API_KEY_NOT_CONFIGURED:')
-        ? 503
-        : message.startsWith('WAY2API_BILLING_ERROR:')
-          ? 402
-          : 502;
-      const cleanCode = (message.split(':')[0] || 'UPSTREAM_API_ERROR').replace(
-        /^WAY2API_/i,
-        'VERIFICATION_',
-      );
-      res.status(statusCode).json({
-        error: cleanCode,
-        providerStatus: 'ERROR',
-        message: message
-          .replace(/^[A-Z0-9_]+:\s*/, '')
-          .replace(/\bway\s*2\s*api\b|\bkwik\s*api\b/gi, 'VahanJankari'),
-      });
+      sendWay2ApiError(res, err, 'Unable to fetch driving licence record.');
     }
   });
 
@@ -785,11 +786,7 @@ app.set('trust proxy', 1);
           preview: buildVehiclePreview(result.record),
         });
       } catch (err) {
-        res.status(503).json({
-          error: 'LOOKUP_ERROR',
-          providerStatus: 'ERROR',
-          message: err instanceof Error ? err.message.replace(/^[A-Z0-9_]+:\s*/, '') : 'Lookup failed',
-        });
+        sendWay2ApiError(res, err, 'Unable to fetch vehicle preview.');
       }
       return;
     }
@@ -825,11 +822,7 @@ app.set('trust proxy', 1);
           preview: buildDlPreview(result.record),
         });
       } catch (err) {
-        res.status(503).json({
-          error: 'LOOKUP_ERROR',
-          providerStatus: 'ERROR',
-          message: err instanceof Error ? err.message.replace(/^[A-Z0-9_]+:\s*/, '') : 'Lookup failed',
-        });
+        sendWay2ApiError(res, err, 'Unable to fetch driving licence preview.');
       }
       return;
     }
@@ -1714,6 +1707,10 @@ app.set('trust proxy', 1);
           cashfreeOrder: saved.order,
         });
       } catch (err) {
+        if (err instanceof Way2ApiUpstreamError) {
+          sendWay2ApiError(res, err, 'Unable to unlock verified report.', { unlocked: false });
+          return;
+        }
         const typed = err as Error & { statusCode?: number; code?: string };
         const cleanMsg = (typed.message || 'Unable to unlock verified report.')
           .replace(/^[A-Z0-9_]+:\s*/, '')
@@ -2263,6 +2260,10 @@ app.set('trust proxy', 1);
 
       res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Invalid serviceType.' });
     } catch (err) {
+      if (err instanceof Way2ApiUpstreamError) {
+        sendWay2ApiError(res, err, 'Unable to retrieve full verification record.');
+        return;
+      }
       res.status(503).json({
         error: 'PROVIDER_ERROR',
         providerStatus: 'ERROR',
