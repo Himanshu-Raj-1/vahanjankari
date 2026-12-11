@@ -1,0 +1,811 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private authenticated user profile storing minimal contact and preference information.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "phoneNumber": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["user", "admin"] },
+        "language": { "type": "string", "enum": ["en", "hi"] },
+        "status": { "type": "string", "enum": ["active", "suspended"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "phoneNumber", "email", "role", "language", "status", "createdAt", "updatedAt"]
+    },
+    "AdminRegistry": {
+      "title": "AdminRegistry",
+      "description": "Server/rules trusted registry of admin user UIDs.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 120 },
+        "grantedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedBy", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Report purchase order linked to manual UPI QR payment verification.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userPhone": { "type": "string", "maxLength": 20 },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "serviceType": { "type": "string", "enum": ["vehicle", "dl", "echallan", "fastag"] },
+        "queryNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "dob": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "currency": { "type": "string", "enum": ["INR"] },
+        "status": { "type": "string", "enum": ["awaiting_payment", "payment_pending", "approved", "rejected", "refunded"] },
+        "mode": { "type": "string", "enum": ["demo", "production"] },
+        "utr": { "type": "string", "maxLength": 40 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "reportId": { "type": "string", "maxLength": 64 },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "accountRole": { "type": "string", "enum": ["normal_user", "partner"] },
+        "partnerId": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "orderId", "userId", "userPhone", "userEmail", "serviceType",
+        "queryNumber", "dob", "amount", "currency", "status", "mode",
+        "utr", "screenshotUrl", "reportId", "adminNote", "createdAt", "updatedAt"
+      ]
+    },
+    "Payment": {
+      "title": "Payment",
+      "description": "Manual UPI UTR payment submission awaiting explicit admin verification.",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "amount": { "type": "number" },
+        "utr": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "upiIdUsed": { "type": "string", "maxLength": 100 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["pending_verification", "verified", "rejected", "refunded"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "refundReference": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "paymentId", "orderId", "userId", "amount", "utr", "upiIdUsed",
+        "screenshotUrl", "status", "verifiedBy", "rejectionReason",
+        "refundReference", "createdAt", "updatedAt"
+      ]
+    },
+    "Report": {
+      "title": "Report",
+      "description": "Unlocked full vehicle or driving licence report authorized after admin payment verification.",
+      "type": "object",
+      "properties": {
+        "reportId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceType": { "type": "string", "enum": ["vehicle", "dl", "echallan", "fastag"] },
+        "queryNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "mode": { "type": "string", "enum": ["demo", "production"] },
+        "status": { "type": "string", "enum": ["unlocked", "revoked"] },
+        "reportData": { "type": "object", "description": "Native map of verified vehicle or driving licence fields." },
+        "downloadCount": { "type": "number" },
+        "generatedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reportId", "orderId", "userId", "serviceType", "queryNumber",
+        "mode", "status", "reportData", "downloadCount", "generatedAt", "updatedAt"
+      ]
+    },
+    "SearchHistory": {
+      "title": "SearchHistory",
+      "description": "User search log for vehicle registration and driving licence lookups.",
+      "type": "object",
+      "properties": {
+        "searchId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceType": { "type": "string", "enum": ["vehicle", "dl", "echallan", "fastag"] },
+        "queryNumber": { "type": "string", "minLength": 4, "maxLength": 32 },
+        "maskedSummary": { "type": "string", "maxLength": 200 },
+        "mode": { "type": "string", "enum": ["demo", "production"] },
+        "status": { "type": "string", "enum": ["found", "not_found", "error"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["searchId", "userId", "serviceType", "queryNumber", "maskedSummary", "mode", "status", "createdAt"]
+    },
+    "AdminSettings": {
+      "title": "AdminSettings",
+      "description": "Portal-wide pricing, UPI QR settings, and support configuration.",
+      "type": "object",
+      "properties": {
+        "reportPrice": { "type": "number" },
+        "partnerReportPrice": { "type": "number" },
+        "partnerRegistrationFee": { "type": "number" },
+        "fastagFetchingFee": { "type": "number" },
+        "fastagPaymentFee": { "type": "number" },
+        "echallanFetchingFee": { "type": "number" },
+        "echallanPaymentFee": { "type": "number" },
+        "echallanReportPrice": { "type": "number" },
+        "upiId": { "type": "string", "minLength": 3, "maxLength": 100 },
+        "upiPayeeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "qrImageUrl": { "type": "string", "maxLength": 500 },
+        "supportEmail": { "type": "string", "maxLength": 120 },
+        "supportPhone": { "type": "string", "maxLength": 30 },
+        "supportHours": { "type": "string", "maxLength": 100 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "reportPrice", "fastagFetchingFee", "fastagPaymentFee",
+        "echallanFetchingFee", "echallanPaymentFee",
+        "upiId", "upiPayeeName", "qrImageUrl",
+        "supportEmail", "supportPhone", "supportHours", "updatedBy", "updatedAt"
+      ]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable operational and payment verification audit log.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorEmail": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "targetType": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "details": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "actorEmail", "action", "targetType", "targetId", "details", "createdAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Customer support inquiries tied to user dashboard or orders.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "contact": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "orderId": { "type": "string", "maxLength": 64 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "resolved"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ticketId", "userId", "name", "contact", "orderId", "subject", "message", "status", "createdAt", "updatedAt"]
+    },
+    "SeoPage": {
+      "title": "SeoPage",
+      "description": "Per-route SEO metadata overrides managed by portal administrators.",
+      "type": "object",
+      "properties": {
+        "pageKey": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "path": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "title": { "type": "string", "minLength": 5, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 320 },
+        "keywords": { "type": "string", "maxLength": 300 },
+        "canonicalPath": { "type": "string", "maxLength": 160 },
+        "ogImage": { "type": "string", "maxLength": 500 },
+        "indexable": { "type": "boolean" },
+        "priority": { "type": "string", "maxLength": 8 },
+        "changefreq": { "type": "string", "enum": ["daily", "weekly", "monthly"] },
+        "pageType": { "type": "string", "enum": ["website", "article", "guide", "tool", "legal", "private"] },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["pageKey", "path", "title", "description", "canonicalPath", "indexable", "updatedAt"]
+    },
+    "BlogPost": {
+      "title": "BlogPost",
+      "description": "SEO editorial articles and RTO guides managed in Admin Panel.",
+      "type": "object",
+      "properties": {
+        "articleId": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "slug": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "title": { "type": "string", "minLength": 5, "maxLength": 160 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 320 },
+        "content": { "type": "string", "minLength": 20, "maxLength": 30000 },
+        "featuredImage": { "type": "string", "maxLength": 500 },
+        "featuredImageAlt": { "type": "string", "maxLength": 200 },
+        "keywords": { "type": "string", "maxLength": 300 },
+        "category": { "type": "string", "maxLength": 60 },
+        "author": { "type": "string", "maxLength": 80 },
+        "readingTimeMinutes": { "type": "number" },
+        "status": { "type": "string", "enum": ["published", "draft"] },
+        "publishedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["articleId", "slug", "title", "description", "content", "status", "updatedAt"]
+    },
+    "SeoSettings": {
+      "title": "SeoSettings",
+      "description": "Global SEO, Google Search Console verification, and GA4 configuration.",
+      "type": "object",
+      "properties": {
+        "siteName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "defaultOgImage": { "type": "string", "maxLength": 500 },
+        "siteUrlOverride": { "type": "string", "maxLength": 200 },
+        "googleSiteVerification": { "type": "string", "maxLength": 140 },
+        "googleAnalyticsId": { "type": "string", "maxLength": 40 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["siteName", "defaultOgImage", "updatedBy", "updatedAt"]
+    },
+    "BbpsTransaction": {
+      "title": "BbpsTransaction",
+      "description": "KwikAPI v3.0.1 BBPS eChallan and FASTag transactions with provider responses and status tracking.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 6, "maxLength": 64 },
+        "kwikOrderId": { "type": "string", "maxLength": 64 },
+        "userId": { "type": "string" },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "serviceCategory": { "type": "string", "enum": ["echallan", "fastag"] },
+        "opid": { "type": "string", "maxLength": 32 },
+        "billerName": { "type": "string", "maxLength": 160 },
+        "customerNumber": { "type": "string", "maxLength": 64 },
+        "customerName": { "type": "string", "maxLength": 120 },
+        "paramsJson": { "type": "string", "maxLength": 2000 },
+        "billAmount": { "type": "number" },
+        "original_bill_amount": { "type": "number" },
+        "fetching_fee": { "type": "number" },
+        "payment_service_fee": { "type": "number" },
+        "serviceFee": { "type": "number" },
+        "final_payable_amount": { "type": "number" },
+        "totalPayable": { "type": "number" },
+        "fee_status": {
+          "type": "string",
+          "enum": ["none", "pending", "fetch_fee_collected", "payment_fee_applied", "failed", "refunded"]
+        },
+        "idempotencyKey": { "type": "string", "maxLength": 80 },
+        "fetchOrderId": { "type": "string", "maxLength": 64 },
+        "refundReference": { "type": "string", "maxLength": 64 },
+        "referenceId": { "type": "string", "maxLength": 120 },
+        "portalPaymentStatus": {
+          "type": "string",
+          "enum": ["awaiting_payment", "payment_pending", "payment_verified", "payment_rejected", "refunded"]
+        },
+        "utr": { "type": "string", "maxLength": 40 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "providerStatus": { "type": "string", "enum": ["NOT_INITIATED", "PENDING", "SUCCESS", "FAILED"] },
+        "providerTxId": { "type": "string", "maxLength": 100 },
+        "operatorRef": { "type": "string", "maxLength": 100 },
+        "bbpsRefId": { "type": "string", "maxLength": 100 },
+        "providerMessage": { "type": "string", "maxLength": 400 },
+        "validationResponseJson": { "type": "string", "maxLength": 12000 },
+        "paymentResponseJson": { "type": "string", "maxLength": 12000 },
+        "statusResponseJson": { "type": "string", "maxLength": 12000 },
+        "environment": { "type": "string", "enum": ["uat", "production"] },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "txId", "userId", "serviceCategory", "opid", "billerName",
+        "customerNumber", "billAmount", "original_bill_amount",
+        "fetching_fee", "payment_service_fee", "serviceFee",
+        "final_payable_amount", "totalPayable", "fee_status",
+        "portalPaymentStatus", "providerStatus", "environment", "createdAt", "updatedAt"
+      ]
+    },
+    "BbpsFetchOrder": {
+      "title": "BbpsFetchOrder",
+      "description": "Idempotent bill-fetching fee collection record (e.g. ₹3 eChallan fetching fee) preventing duplicate deductions across retries.",
+      "type": "object",
+      "properties": {
+        "fetchOrderId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userEmail": { "type": "string", "maxLength": 120 },
+        "serviceCategory": { "type": "string", "enum": ["echallan", "fastag"] },
+        "opid": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "billerName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "customerNumber": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "idempotencyKey": { "type": "string", "maxLength": 80 },
+        "fetching_fee": { "type": "number" },
+        "fee_status": {
+          "type": "string",
+          "enum": ["none", "pending", "fetch_fee_collected", "failed", "refunded"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["awaiting_payment", "payment_pending", "verified", "rejected", "refunded"]
+        },
+        "utr": { "type": "string", "maxLength": 40 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "adminNote": { "type": "string", "maxLength": 300 },
+        "refundReference": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "fetchOrderId", "userId", "userEmail", "serviceCategory", "opid",
+        "billerName", "customerNumber", "idempotencyKey", "fetching_fee",
+        "fee_status", "status", "utr", "screenshotUrl", "adminNote",
+        "refundReference", "createdAt", "updatedAt"
+      ]
+    },
+    "BbpsCategory": {
+      "title": "BbpsCategory",
+      "description": "Permanently cached KwikAPI BBPS service category metadata.",
+      "type": "object",
+      "properties": {
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "serviceCategory": { "type": "string", "enum": ["fastag", "echallan", "other"] },
+        "billerCount": { "type": "number" },
+        "syncStatus": { "type": "string", "enum": ["synced", "partial", "failed"] },
+        "fetchedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["categoryId", "name", "serviceCategory", "billerCount", "syncStatus", "fetchedAtIso", "updatedAt"]
+    },
+    "BbpsBiller": {
+      "title": "BbpsBiller",
+      "description": "Permanently cached FASTag and eChallan biller record indexed by unique KwikAPI OPID.",
+      "type": "object",
+      "properties": {
+        "opid": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceCategory": { "type": "string", "enum": ["fastag", "echallan"] },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "serviceType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bbpsEnabled": { "type": "boolean" },
+        "billFetchSupported": { "type": "boolean" },
+        "minAmount": { "type": "number" },
+        "maxAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "INACTIVE"] },
+        "description": { "type": "string", "maxLength": 500 },
+        "hasFullDetails": { "type": "boolean" },
+        "detailsSyncStatus": { "type": "string", "enum": ["pending", "synced", "failed"] },
+        "detailsSyncedAtIso": { "type": "string", "maxLength": 40 },
+        "lastApiStatus": { "type": "string", "maxLength": 80 },
+        "rawBiller": { "type": "object", "description": "Original sanitized KwikAPI biller object." },
+        "syncStatus": { "type": "string", "enum": ["synced", "failed"] },
+        "fetchedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "opid", "serviceCategory", "operatorName", "serviceType", "bbpsEnabled",
+        "billFetchSupported", "minAmount", "maxAmount", "status", "description",
+        "hasFullDetails", "detailsSyncStatus", "detailsSyncedAtIso", "lastApiStatus",
+        "rawBiller", "syncStatus", "fetchedAtIso", "updatedAt"
+      ]
+    },
+    "BbpsOperatorDetail": {
+      "title": "BbpsOperatorDetail",
+      "description": "Permanently cached full KwikAPI operatorFetch.php biller details, input parameters, validation rules, and raw response.",
+      "type": "object",
+      "properties": {
+        "opid": { "type": "string", "minLength": 1, "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "serviceCategory": { "type": "string", "enum": ["fastag", "echallan"] },
+        "operatorName": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "serviceType": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "bbpsEnabled": { "type": "boolean" },
+        "billFetchSupported": { "type": "boolean" },
+        "allowManualAmount": { "type": "boolean" },
+        "minAmount": { "type": "number" },
+        "maxAmount": { "type": "number" },
+        "requiredParams": { "type": "array", "description": "Parsed customer input parameter definitions." },
+        "paymentModes": { "type": "array", "description": "Supported BBPS payment modes." },
+        "paymentChannels": { "type": "array", "description": "Supported BBPS payment channels." },
+        "rawDetails": { "type": "object", "description": "Original sanitized KwikAPI operatorFetch.php payload." },
+        "syncStatus": { "type": "string", "enum": ["synced", "failed"] },
+        "fetchedAtIso": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "opid", "serviceCategory", "operatorName", "serviceType", "bbpsEnabled",
+        "billFetchSupported", "allowManualAmount", "minAmount", "maxAmount",
+        "requiredParams", "paymentModes", "paymentChannels", "rawDetails",
+        "syncStatus", "fetchedAtIso", "updatedAt"
+      ]
+    },
+    "BbpsCacheMeta": {
+      "title": "BbpsCacheMeta",
+      "description": "Admin-managed permanent cache sync statistics and status for FASTag and eChallan.",
+      "type": "object",
+      "properties": {
+        "metaId": { "type": "string", "enum": ["global"] },
+        "totalCategories": { "type": "number" },
+        "totalFastagBillers": { "type": "number" },
+        "totalEchallanBillers": { "type": "number" },
+        "totalBillerDetails": { "type": "number" },
+        "lastSuccessfulSyncIso": { "type": "string", "maxLength": 40 },
+        "lastSyncStatus": { "type": "string", "enum": ["idle", "synced", "partial", "failed"] },
+        "apiCallsMade": { "type": "number" },
+        "failedSyncAttempts": { "type": "number" },
+        "lastErrorMessage": { "type": "string", "maxLength": 400 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "metaId", "totalCategories", "totalFastagBillers", "totalEchallanBillers",
+        "totalBillerDetails", "lastSuccessfulSyncIso", "lastSyncStatus",
+        "apiCallsMade", "failedSyncAttempts", "lastErrorMessage", "updatedBy", "updatedAt"
+      ]
+    },
+    "BbpsApiStat": {
+      "title": "BbpsApiStat",
+      "description": "Granular KwikAPI request counters by endpoint category.",
+      "type": "object",
+      "properties": {
+        "metricKey": {
+          "type": "string",
+          "enum": [
+            "fastag_biller_list",
+            "fastag_biller_details",
+            "echallan_biller_list",
+            "echallan_biller_details",
+            "live_bill_enquiry",
+            "payment",
+            "transaction_status"
+          ]
+        },
+        "label": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "totalRequests": { "type": "number" },
+        "successCount": { "type": "number" },
+        "failedCount": { "type": "number" },
+        "lastRequestAtIso": { "type": "string", "maxLength": 40 },
+        "lastStatus": { "type": "string", "enum": ["idle", "SUCCESS", "FAILED", "ERROR"] },
+        "lastMessage": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "metricKey", "label", "totalRequests", "successCount", "failedCount",
+        "lastRequestAtIso", "lastStatus", "lastMessage", "updatedAt"
+      ]
+    },
+    "BbpsSyncRun": {
+      "title": "BbpsSyncRun",
+      "description": "Immutable admin-triggered KwikAPI synchronization history record.",
+      "type": "object",
+      "properties": {
+        "runId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "syncType": { "type": "string", "enum": ["initial_all", "missing_details", "individual_opid", "update_biller"] },
+        "serviceCategory": { "type": "string", "enum": ["all", "fastag", "echallan"] },
+        "targetOpid": { "type": "string", "maxLength": 32 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 120 },
+        "status": { "type": "string", "enum": ["completed", "partial", "failed"] },
+        "apiCallsMade": { "type": "number" },
+        "recordsSaved": { "type": "number" },
+        "recordsFailed": { "type": "number" },
+        "quotaRemaining": { "type": "number" },
+        "message": { "type": "string", "maxLength": 400 },
+        "startedAtIso": { "type": "string", "maxLength": 40 },
+        "completedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "runId", "syncType", "serviceCategory", "targetOpid", "actorUid", "actorEmail",
+        "status", "apiCallsMade", "recordsSaved", "recordsFailed", "quotaRemaining",
+        "message", "startedAtIso", "completedAtIso", "createdAt"
+      ]
+    },
+    "PartnerApplication": {
+      "title": "PartnerApplication",
+      "description": "Used Car Dealer partner onboarding application with verification documents, ₹199 one-time payment tracking, and admin review status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationRef": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "whatsapp": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "businessType": { "type": "string", "enum": ["Used Car Dealer", "Multi-brand Used Car Showroom", "Individual Car Dealer", "Other"] },
+        "businessAddress": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "areaLocality": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "pinCode": { "type": "string", "minLength": 6, "maxLength": 6, "pattern": "^[0-9]{6}$" },
+        "shopPhotoUrl": { "type": "string", "maxLength": 500 },
+        "shopPhotoName": { "type": "string", "maxLength": 160 },
+        "businessProofType": { "type": "string", "enum": ["Shop / Trade Licence", "GST Certificate", "Udyam Registration", "Other Business Proof"] },
+        "businessProofUrl": { "type": "string", "maxLength": 500 },
+        "businessProofName": { "type": "string", "maxLength": 160 },
+        "termsAccepted": { "type": "boolean" },
+        "privacyAccepted": { "type": "boolean" },
+        "applicationStatus": {
+          "type": "string",
+          "enum": ["payment_pending", "payment_failed", "pending_admin_review", "under_review", "correction_required", "approved", "rejected"]
+        },
+        "paymentStatus": { "type": "string", "enum": ["payment_pending", "pending_verification", "paid", "failed", "refunded"] },
+        "registrationFee": { "type": "number" },
+        "latestPaymentId": { "type": "string", "maxLength": 64 },
+        "latestUtr": { "type": "string", "maxLength": 40 },
+        "partnerId": { "type": "string", "maxLength": 32 },
+        "adminRemarks": { "type": "string", "maxLength": 500 },
+        "correctionFields": { "type": "array" },
+        "rejectionReason": { "type": "string", "maxLength": 500 },
+        "refundStatus": { "type": "string", "enum": ["not_applicable", "under_review", "eligible", "processed", "non_refundable"] },
+        "refundReference": { "type": "string", "maxLength": 64 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "approvedAtIso": { "type": "string", "maxLength": 40 },
+        "history": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "applicationRef", "fullName", "mobile", "whatsapp", "email",
+        "shopName", "businessType", "businessAddress", "areaLocality", "city", "state", "pinCode",
+        "shopPhotoUrl", "shopPhotoName", "businessProofType", "businessProofUrl", "businessProofName",
+        "termsAccepted", "privacyAccepted", "applicationStatus", "paymentStatus", "registrationFee",
+        "latestPaymentId", "latestUtr", "partnerId", "adminRemarks", "correctionFields",
+        "rejectionReason", "refundStatus", "refundReference", "approvedBy", "approvedAtIso",
+        "history", "createdAt", "updatedAt"
+      ]
+    },
+    "PartnerProfile": {
+      "title": "PartnerProfile",
+      "description": "Admin-approved partner account profile governing lifetime partner ID, suspension state, and role-based pricing entitlement.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerId": { "type": "string", "minLength": 6, "maxLength": 32, "pattern": "^VJ-PART-[0-9]{4,}$" },
+        "applicationRef": { "type": "string", "minLength": 6, "maxLength": 64 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "mobile": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "whatsapp": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "email": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "shopName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "businessType": { "type": "string", "maxLength": 80 },
+        "businessAddress": { "type": "string", "maxLength": 300 },
+        "areaLocality": { "type": "string", "maxLength": 120 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "pinCode": { "type": "string", "minLength": 6, "maxLength": 6 },
+        "shopPhotoUrl": { "type": "string", "maxLength": 500 },
+        "shopPhotoName": { "type": "string", "maxLength": 160 },
+        "businessProofType": { "type": "string", "maxLength": 80 },
+        "businessProofUrl": { "type": "string", "maxLength": 500 },
+        "businessProofName": { "type": "string", "maxLength": 160 },
+        "applicationStatus": { "type": "string", "enum": ["approved"] },
+        "accountStatus": { "type": "string", "enum": ["active", "suspended"] },
+        "paymentStatus": { "type": "string", "enum": ["paid"] },
+        "registrationFeePaid": { "type": "number" },
+        "registrationPaymentId": { "type": "string", "maxLength": 64 },
+        "suspensionReason": { "type": "string", "maxLength": 500 },
+        "pendingChangeRequest": { "type": "string", "maxLength": 1500 },
+        "approvedBy": { "type": "string", "maxLength": 128 },
+        "activatedAtIso": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "userId", "partnerId", "applicationRef", "fullName", "mobile", "whatsapp", "email",
+        "shopName", "businessType", "businessAddress", "areaLocality", "city", "state", "pinCode",
+        "shopPhotoUrl", "shopPhotoName", "businessProofType", "businessProofUrl", "businessProofName",
+        "applicationStatus", "accountStatus", "paymentStatus", "registrationFeePaid",
+        "registrationPaymentId", "suspensionReason", "pendingChangeRequest", "approvedBy",
+        "activatedAtIso", "createdAt", "updatedAt"
+      ]
+    },
+    "PartnerPayment": {
+      "title": "PartnerPayment",
+      "description": "One-time ₹199 lifetime partner registration payment record verified strictly by admin.",
+      "type": "object",
+      "properties": {
+        "paymentId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "applicationRef": { "type": "string", "minLength": 6, "maxLength": 64 },
+        "amount": { "type": "number" },
+        "paymentType": { "type": "string", "enum": ["ONE_TIME_LIFETIME_REGISTRATION"] },
+        "paymentMethod": { "type": "string", "maxLength": 40 },
+        "transactionId": { "type": "string", "minLength": 6, "maxLength": 40 },
+        "upiIdUsed": { "type": "string", "maxLength": 100 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "verificationStatus": { "type": "string", "enum": ["pending_verification", "paid", "failed", "refunded"] },
+        "verifiedBy": { "type": "string", "maxLength": 128 },
+        "verifiedAtIso": { "type": "string", "maxLength": 40 },
+        "failureReason": { "type": "string", "maxLength": 300 },
+        "refundStatus": { "type": "string", "enum": ["not_applicable", "under_review", "eligible", "processed", "non_refundable"] },
+        "refundReference": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "paymentId", "userId", "applicationRef", "amount", "paymentType", "paymentMethod",
+        "transactionId", "upiIdUsed", "screenshotUrl", "verificationStatus", "verifiedBy",
+        "verifiedAtIso", "failureReason", "refundStatus", "refundReference", "createdAt", "updatedAt"
+      ]
+    },
+    "PartnerNotification": {
+      "title": "PartnerNotification",
+      "description": "In-dashboard notifications for partner onboarding, approval, suspension, and ticket replies.",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "eventType": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "message": { "type": "string", "minLength": 2, "maxLength": 600 },
+        "read": { "type": "boolean" },
+        "relatedId": { "type": "string", "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "userId", "eventType", "title", "message", "read", "relatedId", "createdAt", "updatedAt"]
+    },
+    "PartnerSupportTicket": {
+      "title": "PartnerSupportTicket",
+      "description": "Partner helpdesk support tickets with screenshot attachments and admin replies.",
+      "type": "object",
+      "properties": {
+        "ticketId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerId": { "type": "string", "maxLength": 32 },
+        "partnerName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "category": {
+          "type": "string",
+          "enum": ["RC Service Issue", "DL Service Issue", "Payment Issue", "Account Issue", "Document Verification", "Technical Issue", "Other"]
+        },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 1500 },
+        "screenshotUrl": { "type": "string", "maxLength": 500 },
+        "screenshotName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved", "closed"] },
+        "replies": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ticketId", "userId", "partnerId", "partnerName", "category", "subject",
+        "description", "screenshotUrl", "screenshotName", "status", "replies",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "PartnerActivityLog": {
+      "title": "PartnerActivityLog",
+      "description": "Immutable activity trail for partner actions and admin governance events.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 6, "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "partnerId": { "type": "string", "maxLength": 32 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorRole": { "type": "string", "enum": ["partner", "admin"] },
+        "action": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "details": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "userId", "partnerId", "actorUid", "actorRole", "action", "details", "createdAt"]
+    },
+    "PartnerCounter": {
+      "title": "PartnerCounter",
+      "description": "Admin-managed monotonic sequence counter for automatic VJ-PART-xxxx Partner IDs.",
+      "type": "object",
+      "properties": {
+        "counterId": { "type": "string", "enum": ["sequence"] },
+        "lastNumber": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["counterId", "lastNumber", "updatedBy", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles with PII isolation."
+    },
+    "/admins/{adminUid}": {
+      "schema": { "$ref": "#/entities/AdminRegistry" },
+      "description": "Admin role lookup collection."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Report purchase orders with state-machine enforcement."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/Payment" },
+      "description": "Submitted UPI UTR payments verified manually by admins."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Unlocked full reports accessible only after admin verification."
+    },
+    "/searchHistory/{searchId}": {
+      "schema": { "$ref": "#/entities/SearchHistory" },
+      "description": "Per-user history of vehicle and DL preview lookups."
+    },
+    "/adminSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/AdminSettings" },
+      "description": "Portal pricing and owner UPI QR settings."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only operational and payment audit logs."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "User dashboard support inquiries."
+    },
+    "/seoPages/{pageKey}": {
+      "schema": { "$ref": "#/entities/SeoPage" },
+      "description": "Per-route SEO metadata overrides."
+    },
+    "/blogPosts/{articleId}": {
+      "schema": { "$ref": "#/entities/BlogPost" },
+      "description": "Editorial RTO and verification guides."
+    },
+    "/seoSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/SeoSettings" },
+      "description": "Global SEO, Search Console, and GA4 settings."
+    },
+    "/bbpsTransactions/{txId}": {
+      "schema": { "$ref": "#/entities/BbpsTransaction" },
+      "description": "BBPS eChallan and FASTag transactions with itemized fees, idempotency keys, and lifecycle status."
+    },
+    "/bbpsFetchOrders/{fetchOrderId}": {
+      "schema": { "$ref": "#/entities/BbpsFetchOrder" },
+      "description": "Idempotent bill-fetching fee orders (e.g. ₹3 eChallan fetch fee) with UPI UTR verification."
+    },
+    "/bbpsCategories/{categoryId}": {
+      "schema": { "$ref": "#/entities/BbpsCategory" },
+      "description": "Permanently cached KwikAPI BBPS service categories."
+    },
+    "/bbpsBillers/{opid}": {
+      "schema": { "$ref": "#/entities/BbpsBiller" },
+      "description": "Permanently cached FASTag and eChallan billers keyed by unique OPID."
+    },
+    "/bbpsOperatorDetails/{opid}": {
+      "schema": { "$ref": "#/entities/BbpsOperatorDetail" },
+      "description": "Permanently cached KwikAPI operatorFetch.php biller details keyed by unique OPID."
+    },
+    "/bbpsCacheMeta/{metaId}": {
+      "schema": { "$ref": "#/entities/BbpsCacheMeta" },
+      "description": "Admin-only sync metadata and cache statistics for FASTag and eChallan."
+    },
+    "/bbpsApiStats/{metricKey}": {
+      "schema": { "$ref": "#/entities/BbpsApiStat" },
+      "description": "Admin-only granular KwikAPI request counters by endpoint category."
+    },
+    "/bbpsSyncHistory/{runId}": {
+      "schema": { "$ref": "#/entities/BbpsSyncRun" },
+      "description": "Immutable admin-triggered KwikAPI synchronization audit history."
+    },
+    "/partnerApplications/{userId}": {
+      "schema": { "$ref": "#/entities/PartnerApplication" },
+      "description": "Used Car Dealer partner applications keyed by authenticated userId."
+    },
+    "/partnerProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PartnerProfile" },
+      "description": "Admin-approved partner profiles and active/suspended RBAC records."
+    },
+    "/partnerPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PartnerPayment" },
+      "description": "One-time ₹199 lifetime partner registration payment records."
+    },
+    "/partnerNotifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/PartnerNotification" },
+      "description": "Partner dashboard lifecycle and admin announcement notifications."
+    },
+    "/partnerSupportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/PartnerSupportTicket" },
+      "description": "Partner support helpdesk tickets and admin replies."
+    },
+    "/partnerActivityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/PartnerActivityLog" },
+      "description": "Immutable partner and admin activity logs."
+    },
+    "/partnerCounters/{counterId}": {
+      "schema": { "$ref": "#/entities/PartnerCounter" },
+      "description": "Admin-only Partner ID sequence counter."
+    }
+  }
+}

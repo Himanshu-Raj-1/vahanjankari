@@ -1,0 +1,1688 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net — default deny everything not explicitly permitted
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Global Primitive Helpers
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
+      );
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (
+          request.auth.token.email == 'ramchu819@gmail.com' &&
+          request.auth.token.email_verified == true
+        ) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function expectedPortalPrice() {
+      return exists(/databases/$(database)/documents/adminSettings/portal)
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.reportPrice
+        : 40;
+    }
+
+    function expectedFastagFetchFee() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'fastagFetchingFee' in get(/databases/$(database)/documents/adminSettings/portal).data
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.fastagFetchingFee
+        : 0;
+    }
+
+    function expectedFastagPaymentFee() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'fastagPaymentFee' in get(/databases/$(database)/documents/adminSettings/portal).data
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.fastagPaymentFee
+        : 0;
+    }
+
+    function expectedEchallanFetchFee() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'echallanFetchingFee' in get(/databases/$(database)/documents/adminSettings/portal).data
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.echallanFetchingFee
+        : 0;
+    }
+
+    function expectedEchallanPaymentFee() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'echallanPaymentFee' in get(/databases/$(database)/documents/adminSettings/portal).data
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.echallanPaymentFee
+        : 40;
+    }
+
+    function expectedEchallanReportPrice() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'echallanReportPrice' in get(/databases/$(database)/documents/adminSettings/portal).data
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.echallanReportPrice
+        : 10;
+    }
+
+    function expectedPartnerReportPrice() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'partnerReportPrice' in get(/databases/$(database)/documents/adminSettings/portal).data
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.partnerReportPrice
+        : 20;
+    }
+
+    function expectedPartnerRegistrationFee() {
+      return exists(/databases/$(database)/documents/adminSettings/portal) &&
+        'partnerRegistrationFee' in get(/databases/$(database)/documents/adminSettings/portal).data &&
+        get(/databases/$(database)/documents/adminSettings/portal).data.partnerRegistrationFee != 249
+        ? get(/databases/$(database)/documents/adminSettings/portal).data.partnerRegistrationFee
+        : 255;
+    }
+
+    function isApprovedPartner() {
+      return isSignedIn() &&
+        exists(/databases/$(database)/documents/partnerProfiles/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/partnerProfiles/$(request.auth.uid)).data.accountStatus == 'active' &&
+        get(/databases/$(database)/documents/partnerProfiles/$(request.auth.uid)).data.applicationStatus == 'approved' &&
+        get(/databases/$(database)/documents/partnerProfiles/$(request.auth.uid)).data.paymentStatus == 'paid';
+    }
+
+    function approvedPartnerId() {
+      return get(/databases/$(database)/documents/partnerProfiles/$(request.auth.uid)).data.partnerId;
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Anti-Update-Gap)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'phoneNumber', 'email',
+          'role', 'language', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'phoneNumber', 'email',
+          'role', 'language', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        data.displayName is string && data.displayName.size() <= 100 &&
+        data.phoneNumber is string && data.phoneNumber.size() <= 20 &&
+        data.email is string && data.email.size() <= 120 &&
+        data.role in ['user', 'admin'] &&
+        data.language in ['en', 'hi'] &&
+        data.status in ['active', 'suspended'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsCategory(data) {
+      return data.keys().hasAll([
+          'categoryId', 'name', 'serviceCategory', 'billerCount',
+          'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'categoryId', 'name', 'serviceCategory', 'billerCount',
+          'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]) &&
+        isValidId(data.categoryId) && data.categoryId.size() >= 1 && data.categoryId.size() <= 80 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.serviceCategory in ['fastag', 'echallan', 'other'] &&
+        data.billerCount is number && data.billerCount >= 0 && data.billerCount <= 10000 &&
+        data.syncStatus in ['synced', 'partial', 'failed'] &&
+        data.fetchedAtIso is string && data.fetchedAtIso.size() >= 10 && data.fetchedAtIso.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsBiller(data) {
+      return data.keys().hasAll([
+          'opid', 'serviceCategory', 'operatorName', 'serviceType',
+          'bbpsEnabled', 'billFetchSupported', 'minAmount', 'maxAmount',
+          'status', 'description', 'hasFullDetails', 'detailsSyncStatus',
+          'detailsSyncedAtIso', 'lastApiStatus', 'rawBiller',
+          'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'opid', 'serviceCategory', 'operatorName', 'serviceType',
+          'bbpsEnabled', 'billFetchSupported', 'minAmount', 'maxAmount',
+          'status', 'description', 'hasFullDetails', 'detailsSyncStatus',
+          'detailsSyncedAtIso', 'lastApiStatus', 'rawBiller',
+          'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]) &&
+        isValidId(data.opid) && data.opid.size() >= 1 && data.opid.size() <= 32 &&
+        data.serviceCategory in ['fastag', 'echallan'] &&
+        data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 160 &&
+        data.serviceType is string && data.serviceType.size() >= 1 && data.serviceType.size() <= 80 &&
+        data.bbpsEnabled is bool &&
+        data.billFetchSupported is bool &&
+        data.minAmount is number && data.minAmount >= 0 && data.minAmount <= 10000000 &&
+        data.maxAmount is number && data.maxAmount >= 0 && data.maxAmount <= 100000000 &&
+        data.status in ['ACTIVE', 'INACTIVE'] &&
+        data.description is string && data.description.size() <= 500 &&
+        data.hasFullDetails is bool &&
+        data.detailsSyncStatus in ['pending', 'synced', 'failed'] &&
+        data.detailsSyncedAtIso is string && data.detailsSyncedAtIso.size() <= 40 &&
+        data.lastApiStatus is string && data.lastApiStatus.size() <= 80 &&
+        data.rawBiller is map && data.rawBiller.keys().size() <= 60 &&
+        data.syncStatus in ['synced', 'failed'] &&
+        data.fetchedAtIso is string && data.fetchedAtIso.size() >= 10 && data.fetchedAtIso.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsOperatorDetail(data) {
+      return data.keys().hasAll([
+          'opid', 'serviceCategory', 'operatorName', 'serviceType',
+          'bbpsEnabled', 'billFetchSupported', 'allowManualAmount',
+          'minAmount', 'maxAmount', 'requiredParams', 'paymentModes',
+          'paymentChannels', 'rawDetails', 'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'opid', 'serviceCategory', 'operatorName', 'serviceType',
+          'bbpsEnabled', 'billFetchSupported', 'allowManualAmount',
+          'minAmount', 'maxAmount', 'requiredParams', 'paymentModes',
+          'paymentChannels', 'rawDetails', 'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]) &&
+        isValidId(data.opid) && data.opid.size() >= 1 && data.opid.size() <= 32 &&
+        data.serviceCategory in ['fastag', 'echallan'] &&
+        data.operatorName is string && data.operatorName.size() >= 1 && data.operatorName.size() <= 160 &&
+        data.serviceType is string && data.serviceType.size() >= 1 && data.serviceType.size() <= 80 &&
+        data.bbpsEnabled is bool &&
+        data.billFetchSupported is bool &&
+        data.allowManualAmount is bool &&
+        data.minAmount is number && data.minAmount >= 0 && data.minAmount <= 10000000 &&
+        data.maxAmount is number && data.maxAmount >= 0 && data.maxAmount <= 100000000 &&
+        data.requiredParams is list && data.requiredParams.size() <= 15 && (data.requiredParams.size() == 0 || data.requiredParams[0] is map) &&
+        data.paymentModes is list && data.paymentModes.size() <= 30 && (data.paymentModes.size() == 0 || data.paymentModes[0] is string) &&
+        data.paymentChannels is list && data.paymentChannels.size() <= 30 && (data.paymentChannels.size() == 0 || data.paymentChannels[0] is string) &&
+        data.rawDetails is map && data.rawDetails.keys().size() <= 80 &&
+        data.syncStatus in ['synced', 'failed'] &&
+        data.fetchedAtIso is string && data.fetchedAtIso.size() >= 10 && data.fetchedAtIso.size() <= 40 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsCacheMeta(data) {
+      return data.keys().hasAll([
+          'metaId', 'totalCategories', 'totalFastagBillers', 'totalEchallanBillers',
+          'totalBillerDetails', 'lastSuccessfulSyncIso', 'lastSyncStatus',
+          'apiCallsMade', 'failedSyncAttempts', 'lastErrorMessage',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'metaId', 'totalCategories', 'totalFastagBillers', 'totalEchallanBillers',
+          'totalBillerDetails', 'lastSuccessfulSyncIso', 'lastSyncStatus',
+          'apiCallsMade', 'failedSyncAttempts', 'lastErrorMessage',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.metaId == 'global' &&
+        data.totalCategories is number && data.totalCategories >= 0 && data.totalCategories <= 5000 &&
+        data.totalFastagBillers is number && data.totalFastagBillers >= 0 && data.totalFastagBillers <= 5000 &&
+        data.totalEchallanBillers is number && data.totalEchallanBillers >= 0 && data.totalEchallanBillers <= 5000 &&
+        data.totalBillerDetails is number && data.totalBillerDetails >= 0 && data.totalBillerDetails <= 5000 &&
+        data.lastSuccessfulSyncIso is string && data.lastSuccessfulSyncIso.size() <= 40 &&
+        data.lastSyncStatus in ['idle', 'synced', 'partial', 'failed'] &&
+        data.apiCallsMade is number && data.apiCallsMade >= 0 && data.apiCallsMade <= 10000000 &&
+        data.failedSyncAttempts is number && data.failedSyncAttempts >= 0 && data.failedSyncAttempts <= 10000000 &&
+        data.lastErrorMessage is string && data.lastErrorMessage.size() <= 400 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsApiStat(data) {
+      return data.keys().hasAll([
+          'metricKey', 'label', 'totalRequests', 'successCount', 'failedCount',
+          'lastRequestAtIso', 'lastStatus', 'lastMessage', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'metricKey', 'label', 'totalRequests', 'successCount', 'failedCount',
+          'lastRequestAtIso', 'lastStatus', 'lastMessage', 'updatedAt'
+        ]) &&
+        data.metricKey in [
+          'fastag_biller_list', 'fastag_biller_details',
+          'echallan_biller_list', 'echallan_biller_details',
+          'live_bill_enquiry', 'payment', 'transaction_status'
+        ] &&
+        data.label is string && data.label.size() >= 2 && data.label.size() <= 80 &&
+        data.totalRequests is number && data.totalRequests >= 0 && data.totalRequests <= 10000000 &&
+        data.successCount is number && data.successCount >= 0 && data.successCount <= 10000000 &&
+        data.failedCount is number && data.failedCount >= 0 && data.failedCount <= 10000000 &&
+        data.lastRequestAtIso is string && data.lastRequestAtIso.size() <= 40 &&
+        data.lastStatus in ['idle', 'SUCCESS', 'FAILED', 'ERROR'] &&
+        data.lastMessage is string && data.lastMessage.size() <= 300 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsSyncRun(data) {
+      return data.keys().hasAll([
+          'runId', 'syncType', 'serviceCategory', 'targetOpid', 'actorUid', 'actorEmail',
+          'status', 'apiCallsMade', 'recordsSaved', 'recordsFailed', 'quotaRemaining',
+          'message', 'startedAtIso', 'completedAtIso', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'runId', 'syncType', 'serviceCategory', 'targetOpid', 'actorUid', 'actorEmail',
+          'status', 'apiCallsMade', 'recordsSaved', 'recordsFailed', 'quotaRemaining',
+          'message', 'startedAtIso', 'completedAtIso', 'createdAt'
+        ]) &&
+        isValidId(data.runId) && data.runId.size() >= 6 && data.runId.size() <= 64 &&
+        data.syncType in ['initial_all', 'missing_details', 'individual_opid', 'update_biller'] &&
+        data.serviceCategory in ['all', 'fastag', 'echallan'] &&
+        data.targetOpid is string && data.targetOpid.size() <= 32 &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() <= 120 &&
+        data.status in ['completed', 'partial', 'failed'] &&
+        data.apiCallsMade is number && data.apiCallsMade >= 0 && data.apiCallsMade <= 1000 &&
+        data.recordsSaved is number && data.recordsSaved >= 0 && data.recordsSaved <= 5000 &&
+        data.recordsFailed is number && data.recordsFailed >= 0 && data.recordsFailed <= 5000 &&
+        data.quotaRemaining is number && data.quotaRemaining >= -1 && data.quotaRemaining <= 1000000 &&
+        data.message is string && data.message.size() <= 400 &&
+        data.startedAtIso is string && data.startedAtIso.size() <= 40 &&
+        data.completedAtIso is string && data.completedAtIso.size() <= 40 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminRegistry(data) {
+      return data.keys().hasAll(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() <= 120 &&
+        data.grantedBy is string && data.grantedBy.size() <= 128 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'userId', 'userPhone', 'userEmail', 'serviceType',
+          'queryNumber', 'dob', 'amount', 'currency', 'status', 'mode',
+          'utr', 'screenshotUrl', 'reportId', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orderId', 'userId', 'userPhone', 'userEmail', 'serviceType',
+          'queryNumber', 'dob', 'amount', 'currency', 'status', 'mode',
+          'utr', 'screenshotUrl', 'reportId', 'adminNote', 'accountRole', 'partnerId',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.orderId) && data.orderId.size() >= 6 && data.orderId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.userPhone is string && data.userPhone.size() <= 20 &&
+        data.userEmail is string && data.userEmail.size() <= 120 &&
+        data.serviceType in ['vehicle', 'dl', 'echallan', 'fastag'] &&
+        data.queryNumber is string && data.queryNumber.size() >= 4 && data.queryNumber.size() <= 32 &&
+        data.dob is string && data.dob.size() <= 40 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000 &&
+        data.currency == 'INR' &&
+        data.status in ['awaiting_payment', 'payment_pending', 'approved', 'rejected', 'refunded'] &&
+        data.mode in ['demo', 'production'] &&
+        data.utr is string && data.utr.size() <= 40 &&
+        data.screenshotUrl is string && data.screenshotUrl.size() <= 500 &&
+        data.reportId is string && data.reportId.size() <= 64 &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        (!('accountRole' in data) || data.accountRole in ['normal_user', 'partner']) &&
+        (!('partnerId' in data) || (data.partnerId is string && data.partnerId.size() <= 32)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPayment(data) {
+      return data.keys().hasAll([
+          'paymentId', 'orderId', 'userId', 'amount', 'utr', 'upiIdUsed',
+          'screenshotUrl', 'status', 'verifiedBy', 'rejectionReason',
+          'refundReference', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'paymentId', 'orderId', 'userId', 'amount', 'utr', 'upiIdUsed',
+          'screenshotUrl', 'status', 'verifiedBy', 'rejectionReason',
+          'refundReference', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.paymentId) && data.paymentId.size() >= 6 && data.paymentId.size() <= 64 &&
+        isValidId(data.orderId) && data.orderId.size() >= 6 && data.orderId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000 &&
+        data.utr is string && data.utr.size() >= 6 && data.utr.size() <= 40 &&
+        data.upiIdUsed is string && data.upiIdUsed.size() <= 100 &&
+        data.screenshotUrl is string && data.screenshotUrl.size() <= 500 &&
+        data.status in ['pending_verification', 'verified', 'rejected', 'refunded'] &&
+        data.verifiedBy is string && data.verifiedBy.size() <= 128 &&
+        data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
+        data.refundReference is string && data.refundReference.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'reportId', 'orderId', 'userId', 'serviceType', 'queryNumber',
+          'mode', 'status', 'reportData', 'downloadCount', 'generatedAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'reportId', 'orderId', 'userId', 'serviceType', 'queryNumber',
+          'mode', 'status', 'reportData', 'downloadCount', 'generatedAt', 'updatedAt'
+        ]) &&
+        isValidId(data.reportId) && data.reportId.size() >= 6 && data.reportId.size() <= 64 &&
+        isValidId(data.orderId) && data.orderId.size() >= 6 && data.orderId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.serviceType in ['vehicle', 'dl', 'echallan', 'fastag'] &&
+        data.queryNumber is string && data.queryNumber.size() >= 4 && data.queryNumber.size() <= 32 &&
+        data.mode in ['demo', 'production'] &&
+        data.status in ['unlocked', 'revoked'] &&
+        data.reportData is map && data.reportData.size() >= 1 && data.reportData.size() <= 40 &&
+        data.downloadCount is number && data.downloadCount >= 0 && data.downloadCount <= 10000 &&
+        data.generatedAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSearchHistory(data) {
+      return data.keys().hasAll([
+          'searchId', 'userId', 'serviceType', 'queryNumber',
+          'maskedSummary', 'mode', 'status', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'searchId', 'userId', 'serviceType', 'queryNumber',
+          'maskedSummary', 'mode', 'status', 'createdAt'
+        ]) &&
+        isValidId(data.searchId) && data.searchId.size() >= 6 && data.searchId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.serviceType in ['vehicle', 'dl', 'echallan', 'fastag'] &&
+        data.queryNumber is string && data.queryNumber.size() >= 4 && data.queryNumber.size() <= 32 &&
+        data.maskedSummary is string && data.maskedSummary.size() <= 200 &&
+        data.mode in ['demo', 'production'] &&
+        data.status in ['found', 'not_found', 'error'] &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAdminSettings(data) {
+      return data.keys().hasAll([
+          'reportPrice', 'fastagFetchingFee', 'fastagPaymentFee',
+          'echallanFetchingFee', 'echallanPaymentFee',
+          'upiId', 'upiPayeeName', 'qrImageUrl',
+          'supportEmail', 'supportPhone', 'supportHours', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'reportPrice', 'partnerReportPrice', 'partnerRegistrationFee',
+          'fastagFetchingFee', 'fastagPaymentFee',
+          'echallanFetchingFee', 'echallanPaymentFee', 'echallanReportPrice',
+          'upiId', 'upiPayeeName', 'qrImageUrl',
+          'supportEmail', 'supportPhone', 'supportHours', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.reportPrice is number && data.reportPrice >= 1 && data.reportPrice <= 10000 &&
+        (!('partnerReportPrice' in data) || (data.partnerReportPrice is number && data.partnerReportPrice >= 1 && data.partnerReportPrice <= 10000)) &&
+        (!('partnerRegistrationFee' in data) || (data.partnerRegistrationFee is number && data.partnerRegistrationFee >= 1 && data.partnerRegistrationFee <= 50000)) &&
+        data.fastagFetchingFee is number && data.fastagFetchingFee >= 0 && data.fastagFetchingFee <= 5000 &&
+        data.fastagPaymentFee is number && data.fastagPaymentFee >= 0 && data.fastagPaymentFee <= 5000 &&
+        data.echallanFetchingFee is number && data.echallanFetchingFee >= 0 && data.echallanFetchingFee <= 5000 &&
+        data.echallanPaymentFee is number && data.echallanPaymentFee >= 0 && data.echallanPaymentFee <= 5000 &&
+        (!('echallanReportPrice' in data) || (data.echallanReportPrice is number && data.echallanReportPrice >= 1 && data.echallanReportPrice <= 5000)) &&
+        data.upiId is string && data.upiId.size() >= 3 && data.upiId.size() <= 100 &&
+        data.upiPayeeName is string && data.upiPayeeName.size() >= 2 && data.upiPayeeName.size() <= 100 &&
+        data.qrImageUrl is string && data.qrImageUrl.size() <= 500 &&
+        data.supportEmail is string && data.supportEmail.size() <= 120 &&
+        data.supportPhone is string && data.supportPhone.size() <= 30 &&
+        data.supportHours is string && data.supportHours.size() <= 100 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'logId', 'actorUid', 'actorEmail', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId', 'actorUid', 'actorEmail', 'action',
+          'targetType', 'targetId', 'details', 'createdAt'
+        ]) &&
+        isValidId(data.logId) && data.logId.size() >= 6 && data.logId.size() <= 64 &&
+        isValidId(data.actorUid) &&
+        data.actorEmail is string && data.actorEmail.size() <= 120 &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
+        data.targetType is string && data.targetType.size() >= 2 && data.targetType.size() <= 32 &&
+        data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 64 &&
+        data.details is string && data.details.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidSupportTicket(data) {
+      return data.keys().hasAll([
+          'ticketId', 'userId', 'name', 'contact', 'orderId',
+          'subject', 'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketId', 'userId', 'name', 'contact', 'orderId',
+          'subject', 'message', 'status', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ticketId) && data.ticketId.size() >= 6 && data.ticketId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 100 &&
+        data.contact is string && data.contact.size() >= 3 && data.contact.size() <= 120 &&
+        data.orderId is string && data.orderId.size() <= 64 &&
+        data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 120 &&
+        data.message is string && data.message.size() >= 5 && data.message.size() <= 1000 &&
+        data.status in ['open', 'resolved'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSeoPage(data) {
+      return data.keys().hasAll([
+          'pageKey', 'path', 'title', 'description', 'keywords',
+          'canonicalPath', 'ogImage', 'indexable', 'priority',
+          'changefreq', 'pageType', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'pageKey', 'path', 'title', 'description', 'keywords',
+          'canonicalPath', 'ogImage', 'indexable', 'priority',
+          'changefreq', 'pageType', 'updatedAt'
+        ]) &&
+        isValidId(data.pageKey) && data.pageKey.size() <= 64 &&
+        data.path is string && data.path.size() >= 1 && data.path.size() <= 160 &&
+        data.title is string && data.title.size() >= 5 && data.title.size() <= 120 &&
+        data.description is string && data.description.size() <= 320 &&
+        data.keywords is string && data.keywords.size() <= 300 &&
+        data.canonicalPath is string && data.canonicalPath.size() <= 240 &&
+        data.ogImage is string && data.ogImage.size() <= 500 &&
+        data.indexable is bool &&
+        data.priority is string && data.priority.size() <= 8 &&
+        data.changefreq in ['daily', 'weekly', 'monthly'] &&
+        data.pageType in ['website', 'article', 'guide', 'tool', 'legal', 'private'] &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBlogPost(data) {
+      return data.keys().hasAll([
+          'articleId', 'slug', 'title', 'description', 'content',
+          'featuredImage', 'featuredImageAlt', 'keywords', 'category',
+          'author', 'readingTimeMinutes', 'status', 'faqs',
+          'publishedAtIso', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'articleId', 'slug', 'title', 'description', 'content',
+          'featuredImage', 'featuredImageAlt', 'keywords', 'category',
+          'author', 'readingTimeMinutes', 'status', 'faqs',
+          'publishedAtIso', 'updatedAtIso', 'updatedAt'
+        ]) &&
+        isValidId(data.articleId) && data.articleId.size() <= 80 &&
+        data.slug is string && data.slug.size() >= 3 && data.slug.size() <= 140 &&
+        data.slug.matches('^[a-z0-9\\-]+$') &&
+        data.title is string && data.title.size() >= 5 && data.title.size() <= 160 &&
+        data.description is string && data.description.size() <= 320 &&
+        data.content is string && data.content.size() >= 20 && data.content.size() <= 30000 &&
+        data.featuredImage is string && data.featuredImage.size() <= 500 &&
+        data.featuredImageAlt is string && data.featuredImageAlt.size() <= 200 &&
+        data.keywords is string && data.keywords.size() <= 300 &&
+        data.category is string && data.category.size() <= 60 &&
+        data.author is string && data.author.size() <= 80 &&
+        data.readingTimeMinutes is number && data.readingTimeMinutes >= 1 && data.readingTimeMinutes <= 60 &&
+        data.status in ['published', 'draft'] &&
+        data.faqs is list && data.faqs.size() <= 15 &&
+        data.publishedAtIso is string && data.publishedAtIso.size() <= 64 &&
+        data.updatedAtIso is string && data.updatedAtIso.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSeoSettings(data) {
+      return data.keys().hasAll([
+          'siteName', 'defaultOgImage', 'siteUrlOverride',
+          'googleSiteVerification', 'googleAnalyticsId', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'siteName', 'defaultOgImage', 'siteUrlOverride',
+          'googleSiteVerification', 'googleAnalyticsId', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.siteName is string && data.siteName.size() >= 2 && data.siteName.size() <= 80 &&
+        data.defaultOgImage is string && data.defaultOgImage.size() <= 500 &&
+        data.siteUrlOverride is string && data.siteUrlOverride.size() <= 200 &&
+        data.googleSiteVerification is string && data.googleSiteVerification.size() <= 140 &&
+        data.googleAnalyticsId is string && data.googleAnalyticsId.size() <= 40 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsTransaction(data) {
+      return data.keys().hasAll([
+          'txId', 'kwikOrderId', 'userId', 'userEmail', 'serviceCategory',
+          'opid', 'billerName', 'customerNumber', 'customerName', 'paramsJson',
+          'billAmount', 'serviceFee', 'totalPayable', 'referenceId',
+          'portalPaymentStatus', 'utr', 'screenshotUrl', 'providerStatus',
+          'providerTxId', 'operatorRef', 'bbpsRefId', 'providerMessage',
+          'validationResponseJson', 'paymentResponseJson', 'statusResponseJson',
+          'environment', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'txId', 'kwikOrderId', 'userId', 'userEmail', 'serviceCategory',
+          'opid', 'billerName', 'customerNumber', 'customerName', 'paramsJson',
+          'billAmount', 'original_bill_amount', 'fetching_fee', 'payment_service_fee',
+          'serviceFee', 'final_payable_amount', 'totalPayable', 'fee_status',
+          'idempotencyKey', 'fetchOrderId', 'refundReference', 'referenceId',
+          'portalPaymentStatus', 'utr', 'screenshotUrl', 'providerStatus',
+          'providerTxId', 'operatorRef', 'bbpsRefId', 'providerMessage',
+          'validationResponseJson', 'paymentResponseJson', 'statusResponseJson',
+          'environment', 'adminNote', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.txId) && data.txId.size() >= 6 && data.txId.size() <= 64 &&
+        data.kwikOrderId is string && data.kwikOrderId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() <= 120 &&
+        data.serviceCategory in ['echallan', 'fastag'] &&
+        data.opid is string && data.opid.size() >= 1 && data.opid.size() <= 32 &&
+        data.billerName is string && data.billerName.size() >= 1 && data.billerName.size() <= 160 &&
+        data.customerNumber is string && data.customerNumber.size() >= 2 && data.customerNumber.size() <= 64 &&
+        data.customerName is string && data.customerName.size() <= 120 &&
+        data.paramsJson is string && data.paramsJson.size() <= 2000 &&
+        data.billAmount is number && data.billAmount > 0 && data.billAmount <= 500000 &&
+        data.serviceFee is number && data.serviceFee >= 0 && data.serviceFee <= 5000 &&
+        data.totalPayable is number && data.totalPayable == data.billAmount + data.serviceFee &&
+        (!('original_bill_amount' in data) || (data.original_bill_amount is number && data.original_bill_amount == data.billAmount)) &&
+        (!('fetching_fee' in data) || (data.fetching_fee is number && data.fetching_fee >= 0 && data.fetching_fee <= 5000)) &&
+        (!('payment_service_fee' in data) || (data.payment_service_fee is number && data.payment_service_fee == data.serviceFee)) &&
+        (!('final_payable_amount' in data) || (data.final_payable_amount is number && data.final_payable_amount == data.totalPayable)) &&
+        (!('fee_status' in data) || data.fee_status in ['none', 'pending', 'fetch_fee_collected', 'payment_fee_applied', 'failed', 'refunded']) &&
+        (!('idempotencyKey' in data) || (data.idempotencyKey is string && data.idempotencyKey.size() <= 80)) &&
+        (!('fetchOrderId' in data) || (data.fetchOrderId is string && data.fetchOrderId.size() <= 64)) &&
+        (!('refundReference' in data) || (data.refundReference is string && data.refundReference.size() <= 64)) &&
+        data.referenceId is string && data.referenceId.size() <= 120 &&
+        data.portalPaymentStatus in ['awaiting_payment', 'payment_pending', 'payment_verified', 'payment_rejected', 'refunded'] &&
+        data.utr is string && data.utr.size() <= 40 &&
+        data.screenshotUrl is string && data.screenshotUrl.size() <= 500 &&
+        data.providerStatus in ['NOT_INITIATED', 'PENDING', 'SUCCESS', 'FAILED'] &&
+        data.providerTxId is string && data.providerTxId.size() <= 100 &&
+        data.operatorRef is string && data.operatorRef.size() <= 100 &&
+        data.bbpsRefId is string && data.bbpsRefId.size() <= 100 &&
+        data.providerMessage is string && data.providerMessage.size() <= 400 &&
+        data.validationResponseJson is string && data.validationResponseJson.size() <= 12000 &&
+        data.paymentResponseJson is string && data.paymentResponseJson.size() <= 12000 &&
+        data.statusResponseJson is string && data.statusResponseJson.size() <= 12000 &&
+        data.environment in ['uat', 'production'] &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBbpsFetchOrder(data) {
+      return data.keys().hasAll([
+          'fetchOrderId', 'userId', 'userEmail', 'serviceCategory', 'opid',
+          'billerName', 'customerNumber', 'idempotencyKey', 'fetching_fee',
+          'fee_status', 'status', 'utr', 'screenshotUrl', 'adminNote',
+          'refundReference', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'fetchOrderId', 'userId', 'userEmail', 'serviceCategory', 'opid',
+          'billerName', 'customerNumber', 'idempotencyKey', 'fetching_fee',
+          'fee_status', 'status', 'utr', 'screenshotUrl', 'adminNote',
+          'refundReference', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.fetchOrderId) && data.fetchOrderId.size() >= 6 && data.fetchOrderId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.userEmail is string && data.userEmail.size() <= 120 &&
+        data.serviceCategory in ['echallan', 'fastag'] &&
+        data.opid is string && data.opid.size() >= 1 && data.opid.size() <= 32 &&
+        data.billerName is string && data.billerName.size() >= 1 && data.billerName.size() <= 160 &&
+        data.customerNumber is string && data.customerNumber.size() >= 2 && data.customerNumber.size() <= 64 &&
+        data.idempotencyKey is string && data.idempotencyKey.size() <= 80 &&
+        data.fetching_fee is number && data.fetching_fee >= 0 && data.fetching_fee <= 5000 &&
+        data.fee_status in ['none', 'pending', 'fetch_fee_collected', 'failed', 'refunded'] &&
+        data.status in ['awaiting_payment', 'payment_pending', 'verified', 'rejected', 'refunded'] &&
+        data.utr is string && data.utr.size() <= 40 &&
+        data.screenshotUrl is string && data.screenshotUrl.size() <= 500 &&
+        data.adminNote is string && data.adminNote.size() <= 300 &&
+        data.refundReference is string && data.refundReference.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerApplication(data) {
+      return data.keys().hasAll([
+          'userId', 'applicationRef', 'fullName', 'mobile', 'whatsapp', 'email',
+          'shopName', 'businessType', 'businessAddress', 'areaLocality', 'city', 'state', 'pinCode',
+          'shopPhotoUrl', 'shopPhotoName', 'businessProofType', 'businessProofUrl', 'businessProofName',
+          'termsAccepted', 'privacyAccepted', 'applicationStatus', 'paymentStatus', 'registrationFee',
+          'latestPaymentId', 'latestUtr', 'partnerId', 'adminRemarks', 'correctionFields',
+          'rejectionReason', 'refundStatus', 'refundReference', 'approvedBy', 'approvedAtIso',
+          'history', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'applicationRef', 'fullName', 'mobile', 'whatsapp', 'email',
+          'shopName', 'businessType', 'businessAddress', 'areaLocality', 'city', 'state', 'pinCode',
+          'shopPhotoUrl', 'shopPhotoName', 'businessProofType', 'businessProofUrl', 'businessProofName',
+          'termsAccepted', 'privacyAccepted', 'applicationStatus', 'paymentStatus', 'registrationFee',
+          'latestPaymentId', 'latestUtr', 'partnerId', 'adminRemarks', 'correctionFields',
+          'rejectionReason', 'refundStatus', 'refundReference', 'approvedBy', 'approvedAtIso',
+          'history', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        isValidId(data.applicationRef) && data.applicationRef.size() >= 6 && data.applicationRef.size() <= 64 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 20 &&
+        data.whatsapp is string && data.whatsapp.size() >= 10 && data.whatsapp.size() <= 20 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 140 &&
+        data.businessType in ['Used Car Dealer', 'Multi-brand Used Car Showroom', 'Individual Car Dealer', 'Other'] &&
+        data.businessAddress is string && data.businessAddress.size() >= 5 && data.businessAddress.size() <= 300 &&
+        data.areaLocality is string && data.areaLocality.size() >= 2 && data.areaLocality.size() <= 120 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
+        data.pinCode is string && data.pinCode.size() == 6 && data.pinCode.matches('^[0-9]{6}$') &&
+        data.shopPhotoUrl is string && data.shopPhotoUrl.size() <= 500 &&
+        data.shopPhotoName is string && data.shopPhotoName.size() <= 160 &&
+        data.businessProofType in ['Shop / Trade Licence', 'GST Certificate', 'Udyam Registration', 'Other Business Proof'] &&
+        data.businessProofUrl is string && data.businessProofUrl.size() <= 500 &&
+        data.businessProofName is string && data.businessProofName.size() <= 160 &&
+        data.termsAccepted is bool &&
+        data.privacyAccepted is bool &&
+        data.applicationStatus in [
+          'payment_pending', 'payment_failed', 'pending_admin_review',
+          'under_review', 'correction_required', 'approved', 'rejected'
+        ] &&
+        data.paymentStatus in ['payment_pending', 'pending_verification', 'paid', 'failed', 'refunded'] &&
+        data.registrationFee is number && data.registrationFee >= 1 && data.registrationFee <= 50000 &&
+        data.latestPaymentId is string && data.latestPaymentId.size() <= 64 &&
+        data.latestUtr is string && data.latestUtr.size() <= 40 &&
+        data.partnerId is string && data.partnerId.size() <= 32 &&
+        data.adminRemarks is string && data.adminRemarks.size() <= 500 &&
+        data.correctionFields is list && data.correctionFields.size() <= 15 && (data.correctionFields.size() == 0 || data.correctionFields[0] is string) &&
+        data.rejectionReason is string && data.rejectionReason.size() <= 500 &&
+        data.refundStatus in ['not_applicable', 'under_review', 'eligible', 'processed', 'non_refundable'] &&
+        data.refundReference is string && data.refundReference.size() <= 64 &&
+        data.approvedBy is string && data.approvedBy.size() <= 128 &&
+        data.approvedAtIso is string && data.approvedAtIso.size() <= 40 &&
+        data.history is list && data.history.size() <= 40 && (data.history.size() == 0 || data.history[0] is string) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerProfile(data) {
+      return data.keys().hasAll([
+          'userId', 'partnerId', 'applicationRef', 'fullName', 'mobile', 'whatsapp', 'email',
+          'shopName', 'businessType', 'businessAddress', 'areaLocality', 'city', 'state', 'pinCode',
+          'shopPhotoUrl', 'shopPhotoName', 'businessProofType', 'businessProofUrl', 'businessProofName',
+          'applicationStatus', 'accountStatus', 'paymentStatus', 'registrationFeePaid',
+          'registrationPaymentId', 'suspensionReason', 'pendingChangeRequest', 'approvedBy',
+          'activatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'userId', 'partnerId', 'applicationRef', 'fullName', 'mobile', 'whatsapp', 'email',
+          'shopName', 'businessType', 'businessAddress', 'areaLocality', 'city', 'state', 'pinCode',
+          'shopPhotoUrl', 'shopPhotoName', 'businessProofType', 'businessProofUrl', 'businessProofName',
+          'applicationStatus', 'accountStatus', 'paymentStatus', 'registrationFeePaid',
+          'registrationPaymentId', 'suspensionReason', 'pendingChangeRequest', 'approvedBy',
+          'activatedAtIso', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.userId) &&
+        data.partnerId is string && data.partnerId.size() >= 6 && data.partnerId.size() <= 32 && data.partnerId.matches('^VJ-PART-[0-9]{4,}$') &&
+        isValidId(data.applicationRef) && data.applicationRef.size() >= 6 && data.applicationRef.size() <= 64 &&
+        data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 100 &&
+        data.mobile is string && data.mobile.size() >= 10 && data.mobile.size() <= 20 &&
+        data.whatsapp is string && data.whatsapp.size() >= 10 && data.whatsapp.size() <= 20 &&
+        data.email is string && data.email.size() >= 5 && data.email.size() <= 120 &&
+        data.shopName is string && data.shopName.size() >= 2 && data.shopName.size() <= 140 &&
+        data.businessType is string && data.businessType.size() >= 2 && data.businessType.size() <= 80 &&
+        data.businessAddress is string && data.businessAddress.size() >= 5 && data.businessAddress.size() <= 300 &&
+        data.areaLocality is string && data.areaLocality.size() >= 2 && data.areaLocality.size() <= 120 &&
+        data.city is string && data.city.size() >= 2 && data.city.size() <= 80 &&
+        data.state is string && data.state.size() >= 2 && data.state.size() <= 80 &&
+        data.pinCode is string && data.pinCode.size() == 6 && data.pinCode.matches('^[0-9]{6}$') &&
+        data.shopPhotoUrl is string && data.shopPhotoUrl.size() <= 500 &&
+        data.shopPhotoName is string && data.shopPhotoName.size() <= 160 &&
+        data.businessProofType is string && data.businessProofType.size() >= 2 && data.businessProofType.size() <= 80 &&
+        data.businessProofUrl is string && data.businessProofUrl.size() <= 500 &&
+        data.businessProofName is string && data.businessProofName.size() <= 160 &&
+        data.applicationStatus == 'approved' &&
+        data.accountStatus in ['active', 'suspended'] &&
+        data.paymentStatus == 'paid' &&
+        data.registrationFeePaid is number && data.registrationFeePaid >= 1 && data.registrationFeePaid <= 50000 &&
+        data.registrationPaymentId is string && data.registrationPaymentId.size() <= 64 &&
+        data.suspensionReason is string && data.suspensionReason.size() <= 500 &&
+        data.pendingChangeRequest is string && data.pendingChangeRequest.size() <= 1500 &&
+        data.approvedBy is string && data.approvedBy.size() <= 128 &&
+        data.activatedAtIso is string && data.activatedAtIso.size() <= 40 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerPayment(data) {
+      return data.keys().hasAll([
+          'paymentId', 'userId', 'applicationRef', 'amount', 'paymentType', 'paymentMethod',
+          'transactionId', 'upiIdUsed', 'screenshotUrl', 'verificationStatus', 'verifiedBy',
+          'verifiedAtIso', 'failureReason', 'refundStatus', 'refundReference', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'paymentId', 'userId', 'applicationRef', 'amount', 'paymentType', 'paymentMethod',
+          'transactionId', 'upiIdUsed', 'screenshotUrl', 'verificationStatus', 'verifiedBy',
+          'verifiedAtIso', 'failureReason', 'refundStatus', 'refundReference', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.paymentId) && data.paymentId.size() >= 6 && data.paymentId.size() <= 64 &&
+        isValidId(data.userId) &&
+        isValidId(data.applicationRef) && data.applicationRef.size() >= 6 && data.applicationRef.size() <= 64 &&
+        data.amount is number && data.amount >= 1 && data.amount <= 50000 &&
+        data.paymentType == 'ONE_TIME_LIFETIME_REGISTRATION' &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 2 && data.paymentMethod.size() <= 40 &&
+        data.transactionId is string && data.transactionId.size() >= 6 && data.transactionId.size() <= 40 &&
+        data.upiIdUsed is string && data.upiIdUsed.size() <= 100 &&
+        data.screenshotUrl is string && data.screenshotUrl.size() <= 500 &&
+        data.verificationStatus in ['pending_verification', 'paid', 'failed', 'refunded'] &&
+        data.verifiedBy is string && data.verifiedBy.size() <= 128 &&
+        data.verifiedAtIso is string && data.verifiedAtIso.size() <= 40 &&
+        data.failureReason is string && data.failureReason.size() <= 300 &&
+        data.refundStatus in ['not_applicable', 'under_review', 'eligible', 'processed', 'non_refundable'] &&
+        data.refundReference is string && data.refundReference.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerNotification(data) {
+      return data.keys().hasAll([
+          'notificationId', 'userId', 'eventType', 'title', 'message',
+          'read', 'relatedId', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'notificationId', 'userId', 'eventType', 'title', 'message',
+          'read', 'relatedId', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.notificationId) && data.notificationId.size() >= 6 && data.notificationId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.eventType is string && data.eventType.size() >= 2 && data.eventType.size() <= 64 &&
+        data.title is string && data.title.size() >= 2 && data.title.size() <= 140 &&
+        data.message is string && data.message.size() >= 2 && data.message.size() <= 600 &&
+        data.read is bool &&
+        data.relatedId is string && data.relatedId.size() <= 64 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerSupportTicket(data) {
+      return data.keys().hasAll([
+          'ticketId', 'userId', 'partnerId', 'partnerName', 'category', 'subject',
+          'description', 'screenshotUrl', 'screenshotName', 'status', 'replies',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'ticketId', 'userId', 'partnerId', 'partnerName', 'category', 'subject',
+          'description', 'screenshotUrl', 'screenshotName', 'status', 'replies',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.ticketId) && data.ticketId.size() >= 6 && data.ticketId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.partnerId is string && data.partnerId.size() <= 32 &&
+        data.partnerName is string && data.partnerName.size() >= 2 && data.partnerName.size() <= 120 &&
+        data.category in [
+          'RC Service Issue', 'DL Service Issue', 'Payment Issue',
+          'Account Issue', 'Document Verification', 'Technical Issue', 'Other'
+        ] &&
+        data.subject is string && data.subject.size() >= 3 && data.subject.size() <= 140 &&
+        data.description is string && data.description.size() >= 10 && data.description.size() <= 1500 &&
+        data.screenshotUrl is string && data.screenshotUrl.size() <= 500 &&
+        data.screenshotName is string && data.screenshotName.size() <= 160 &&
+        data.status in ['open', 'in_progress', 'resolved', 'closed'] &&
+        data.replies is list && data.replies.size() <= 40 && (data.replies.size() == 0 || data.replies[0] is map) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPartnerActivityLog(data) {
+      return data.keys().hasAll([
+          'logId', 'userId', 'partnerId', 'actorUid', 'actorRole', 'action', 'details', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'logId', 'userId', 'partnerId', 'actorUid', 'actorRole', 'action', 'details', 'createdAt'
+        ]) &&
+        isValidId(data.logId) && data.logId.size() >= 6 && data.logId.size() <= 64 &&
+        isValidId(data.userId) &&
+        data.partnerId is string && data.partnerId.size() <= 32 &&
+        isValidId(data.actorUid) &&
+        data.actorRole in ['partner', 'admin'] &&
+        data.action is string && data.action.size() >= 2 && data.action.size() <= 64 &&
+        data.details is string && data.details.size() >= 2 && data.details.size() <= 500 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPartnerCounter(data) {
+      return data.keys().hasAll(['counterId', 'lastNumber', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['counterId', 'lastNumber', 'updatedBy', 'updatedAt']) &&
+        data.counterId == 'sequence' &&
+        data.lastNumber is number && data.lastNumber >= 1000 && data.lastNumber <= 100000000 &&
+        data.updatedBy is string && data.updatedBy.size() <= 128 &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules
+    // =========================================================================
+
+    // 1. Users (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().role == 'user' && incoming().status == 'active') ||
+          isAdmin()
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'phoneNumber', 'language', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 2. Admins registry
+    match /admins/{adminUid} {
+      allow get: if isSignedIn() && isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(adminUid) &&
+        isValidAdminRegistry(incoming()) &&
+        incoming().uid == adminUid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(adminUid);
+    }
+
+    // 3. Orders (Price & state-machine enforced: user cannot tamper price or self-approve)
+    match /orders/{orderId} {
+      allow get: if isSignedIn() && isValidId(orderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().orderId == orderId &&
+        incoming().userId == request.auth.uid &&
+        (
+          (
+            incoming().serviceType in ['vehicle', 'dl'] &&
+            (
+              (
+                isApprovedPartner() &&
+                incoming().amount == expectedPartnerReportPrice() &&
+                'accountRole' in incoming() && incoming().accountRole == 'partner' &&
+                'partnerId' in incoming() && incoming().partnerId == approvedPartnerId()
+              ) ||
+              (
+                !isApprovedPartner() &&
+                incoming().amount == expectedPortalPrice() &&
+                (!('accountRole' in incoming()) || incoming().accountRole == 'normal_user') &&
+                (!('partnerId' in incoming()) || incoming().partnerId == '')
+              )
+            )
+          ) ||
+          (incoming().serviceType == 'echallan' && incoming().amount == expectedEchallanReportPrice()) ||
+          (incoming().serviceType == 'fastag' && incoming().amount == expectedFastagFetchFee())
+        ) &&
+        incoming().status == 'awaiting_payment' &&
+        incoming().utr == '' &&
+        incoming().screenshotUrl == '' &&
+        incoming().reportId == '' &&
+        incoming().adminNote == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(orderId) &&
+        isValidOrder(incoming()) &&
+        incoming().orderId == existing().orderId &&
+        incoming().userId == existing().userId &&
+        incoming().serviceType == existing().serviceType &&
+        incoming().queryNumber == existing().queryNumber &&
+        incoming().dob == existing().dob &&
+        incoming().amount == existing().amount &&
+        incoming().currency == existing().currency &&
+        incoming().mode == existing().mode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reportId', 'adminNote', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'awaiting_payment' &&
+            incoming().status == 'payment_pending' &&
+            incoming().utr.size() >= 6 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['utr', 'screenshotUrl', 'status', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(orderId);
+    }
+
+    // 4. Payments (Linked to existing user order & exact order amount; Admin verifies)
+    match /payments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().paymentId == paymentId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'pending_verification' &&
+        incoming().verifiedBy == '' &&
+        incoming().rejectionReason == '' &&
+        incoming().refundReference == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/orders/$(incoming().orderId)) &&
+        get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.userId == request.auth.uid &&
+        get(/databases/$(database)/documents/orders/$(incoming().orderId)).data.amount == incoming().amount;
+      allow update: if isAdmin() &&
+        isValidId(paymentId) &&
+        isValidPayment(incoming()) &&
+        incoming().paymentId == existing().paymentId &&
+        incoming().orderId == existing().orderId &&
+        incoming().userId == existing().userId &&
+        incoming().amount == existing().amount &&
+        incoming().utr == existing().utr &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'verifiedBy', 'rejectionReason', 'refundReference', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    // 5. Reports (Created strictly by Admin after verified payment)
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        isAdmin() ||
+        (existing().userId == request.auth.uid && existing().status == 'unlocked')
+      );
+      allow list: if isSignedIn() && (
+        isAdmin() ||
+        (existing().userId == request.auth.uid && existing().status == 'unlocked')
+      );
+      allow create: if isAdmin() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reportId == reportId &&
+        incoming().generatedAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/orders/$(incoming().orderId));
+      allow update: if isVerifiedUser() &&
+        isValidId(reportId) &&
+        isValidReport(incoming()) &&
+        incoming().reportId == existing().reportId &&
+        incoming().orderId == existing().orderId &&
+        incoming().userId == existing().userId &&
+        incoming().serviceType == existing().serviceType &&
+        incoming().queryNumber == existing().queryNumber &&
+        incoming().mode == existing().mode &&
+        incoming().generatedAt == existing().generatedAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reportData', 'downloadCount', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'unlocked' &&
+            incoming().downloadCount == existing().downloadCount + 1 &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['downloadCount', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(reportId);
+    }
+
+    // 6. Search History (Per-user lookup log; deletable by owner for privacy)
+    match /searchHistory/{searchId} {
+      allow get: if isSignedIn() && isValidId(searchId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(searchId) &&
+        isValidSearchHistory(incoming()) &&
+        incoming().searchId == searchId &&
+        incoming().userId == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(searchId) && (existing().userId == request.auth.uid || isAdmin());
+    }
+
+    // 7. Admin Settings (Portal pricing and owner UPI QR config)
+    match /adminSettings/{settingId} {
+      allow get: if settingId == 'portal';
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidAdminSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(settingId) &&
+        isValidAdminSettings(incoming()) &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'reportPrice', 'partnerReportPrice', 'partnerRegistrationFee',
+          'fastagFetchingFee', 'fastagPaymentFee',
+          'echallanFetchingFee', 'echallanPaymentFee', 'echallanReportPrice',
+          'upiId', 'upiPayeeName', 'qrImageUrl',
+          'supportEmail', 'supportPhone', 'supportHours', 'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 8. Audit Logs (Append-only; Admin readable only)
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().logId == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 9. Support Tickets
+    match /supportTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(ticketId) &&
+        isValidSupportTicket(incoming()) &&
+        incoming().ticketId == ticketId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(ticketId) &&
+        isValidSupportTicket(incoming()) &&
+        incoming().ticketId == existing().ticketId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    // 10. Startup Connection Probe (read-only)
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+
+    // 11. SEO Page Metadata Overrides (Public read; Admin write)
+    match /seoPages/{pageKey} {
+      allow get, list: if true;
+      allow create, update: if isAdmin() &&
+        isValidId(pageKey) &&
+        isValidSeoPage(incoming()) &&
+        incoming().pageKey == pageKey &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(pageKey);
+    }
+
+    // 12. Blog Articles (Published articles public read; drafts & writes Admin only)
+    match /blogPosts/{articleId} {
+      allow get: if isValidId(articleId) && (existing().status == 'published' || isAdmin());
+      allow list: if isAdmin() || resource.data.status == 'published';
+      allow create, update: if isAdmin() &&
+        isValidId(articleId) &&
+        isValidBlogPost(incoming()) &&
+        incoming().articleId == articleId &&
+        incoming().updatedAt == request.time;
+      allow delete: if isAdmin() && isValidId(articleId);
+    }
+
+    // 13. Global SEO & Analytics Settings (Public get for 'global'; Admin write)
+    match /seoSettings/{settingId} {
+      allow get: if settingId == 'global';
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() &&
+        settingId == 'global' &&
+        isValidSeoSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 14. BBPS Transactions (eChallan & FASTag — strict dynamic fee & state-machine enforcement)
+    match /bbpsTransactions/{txId} {
+      allow get: if isSignedIn() && isValidId(txId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidBbpsTransaction(incoming()) &&
+        incoming().txId == txId &&
+        incoming().userId == request.auth.uid &&
+        'original_bill_amount' in incoming() &&
+        'fetching_fee' in incoming() &&
+        'payment_service_fee' in incoming() &&
+        'final_payable_amount' in incoming() &&
+        'fee_status' in incoming() &&
+        'idempotencyKey' in incoming() &&
+        'fetchOrderId' in incoming() &&
+        'refundReference' in incoming() &&
+        (
+          (
+            incoming().serviceCategory == 'fastag' &&
+            incoming().payment_service_fee == expectedFastagPaymentFee() &&
+            (incoming().fetching_fee == 0 || incoming().fetching_fee == expectedFastagFetchFee())
+          ) ||
+          (
+            incoming().serviceCategory == 'echallan' &&
+            incoming().payment_service_fee == expectedEchallanPaymentFee() &&
+            (incoming().fetching_fee == 0 || incoming().fetching_fee == expectedEchallanFetchFee())
+          )
+        ) &&
+        (
+          incoming().fetchOrderId == '' ||
+          (
+            exists(/databases/$(database)/documents/bbpsFetchOrders/$(incoming().fetchOrderId)) &&
+            get(/databases/$(database)/documents/bbpsFetchOrders/$(incoming().fetchOrderId)).data.userId == request.auth.uid &&
+            get(/databases/$(database)/documents/bbpsFetchOrders/$(incoming().fetchOrderId)).data.status == 'verified'
+          )
+        ) &&
+        incoming().portalPaymentStatus == 'awaiting_payment' &&
+        incoming().providerStatus == 'NOT_INITIATED' &&
+        incoming().kwikOrderId == '' &&
+        incoming().utr == '' &&
+        incoming().screenshotUrl == '' &&
+        incoming().providerTxId == '' &&
+        incoming().operatorRef == '' &&
+        incoming().bbpsRefId == '' &&
+        incoming().paymentResponseJson == '' &&
+        incoming().statusResponseJson == '' &&
+        incoming().adminNote == '' &&
+        incoming().refundReference == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(txId) &&
+        isValidBbpsTransaction(incoming()) &&
+        incoming().txId == existing().txId &&
+        incoming().userId == existing().userId &&
+        incoming().serviceCategory == existing().serviceCategory &&
+        incoming().opid == existing().opid &&
+        incoming().billerName == existing().billerName &&
+        incoming().customerNumber == existing().customerNumber &&
+        incoming().billAmount == existing().billAmount &&
+        incoming().serviceFee == existing().serviceFee &&
+        incoming().totalPayable == existing().totalPayable &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'portalPaymentStatus', 'providerStatus', 'kwikOrderId',
+              'providerTxId', 'operatorRef', 'bbpsRefId', 'providerMessage',
+              'paymentResponseJson', 'statusResponseJson', 'adminNote',
+              'fee_status', 'refundReference', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().portalPaymentStatus == 'awaiting_payment' &&
+            incoming().portalPaymentStatus == 'payment_pending' &&
+            incoming().utr.size() >= 6 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'utr', 'screenshotUrl', 'portalPaymentStatus', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(txId);
+    }
+
+    // 14b. Idempotent BBPS Bill-Fetching Fee Orders (e.g. ₹3 eChallan fetching fee)
+    match /bbpsFetchOrders/{fetchOrderId} {
+      allow get: if isSignedIn() && isValidId(fetchOrderId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(fetchOrderId) &&
+        isValidBbpsFetchOrder(incoming()) &&
+        incoming().fetchOrderId == fetchOrderId &&
+        incoming().userId == request.auth.uid &&
+        (
+          (incoming().serviceCategory == 'echallan' && incoming().fetching_fee == expectedEchallanFetchFee()) ||
+          (incoming().serviceCategory == 'fastag' && incoming().fetching_fee == expectedFastagFetchFee())
+        ) &&
+        incoming().status == 'awaiting_payment' &&
+        incoming().fee_status == 'pending' &&
+        incoming().utr == '' &&
+        incoming().screenshotUrl == '' &&
+        incoming().adminNote == '' &&
+        incoming().refundReference == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(fetchOrderId) &&
+        isValidBbpsFetchOrder(incoming()) &&
+        incoming().fetchOrderId == existing().fetchOrderId &&
+        incoming().userId == existing().userId &&
+        incoming().serviceCategory == existing().serviceCategory &&
+        incoming().opid == existing().opid &&
+        incoming().customerNumber == existing().customerNumber &&
+        incoming().fetching_fee == existing().fetching_fee &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'fee_status', 'adminNote', 'refundReference', 'updatedAt'
+            ])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status == 'awaiting_payment' &&
+            incoming().status == 'payment_pending' &&
+            incoming().utr.size() >= 6 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'utr', 'screenshotUrl', 'status', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(fetchOrderId);
+    }
+
+    // 15. Permanently Cached BBPS Service Categories (Public read; Admin write)
+    match /bbpsCategories/{categoryId} {
+      allow get: if isValidId(categoryId);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(categoryId) &&
+        isValidBbpsCategory(incoming()) &&
+        incoming().categoryId == categoryId &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(categoryId) &&
+        isValidBbpsCategory(incoming()) &&
+        incoming().categoryId == existing().categoryId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'serviceCategory', 'billerCount', 'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(categoryId);
+    }
+
+    // 16. Permanently Cached FASTag & eChallan Billers by OPID (Public read; Admin write)
+    match /bbpsBillers/{opid} {
+      allow get: if isValidId(opid);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(opid) &&
+        isValidBbpsBiller(incoming()) &&
+        incoming().opid == opid &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(opid) &&
+        isValidBbpsBiller(incoming()) &&
+        incoming().opid == existing().opid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'serviceCategory', 'operatorName', 'serviceType', 'bbpsEnabled',
+          'billFetchSupported', 'minAmount', 'maxAmount', 'status', 'description',
+          'hasFullDetails', 'detailsSyncStatus', 'detailsSyncedAtIso', 'lastApiStatus',
+          'rawBiller', 'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(opid);
+    }
+
+    // 17. Permanently Cached KwikAPI Operator Details by OPID (Public read; Admin write)
+    match /bbpsOperatorDetails/{opid} {
+      allow get: if isValidId(opid);
+      allow list: if true;
+      allow create: if isAdmin() &&
+        isValidId(opid) &&
+        isValidBbpsOperatorDetail(incoming()) &&
+        incoming().opid == opid &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(opid) &&
+        isValidBbpsOperatorDetail(incoming()) &&
+        incoming().opid == existing().opid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'serviceCategory', 'operatorName', 'serviceType', 'bbpsEnabled',
+          'billFetchSupported', 'allowManualAmount', 'minAmount', 'maxAmount',
+          'requiredParams', 'paymentModes', 'paymentChannels', 'rawDetails',
+          'syncStatus', 'fetchedAtIso', 'updatedAt'
+        ]);
+      allow delete: if isAdmin() && isValidId(opid);
+    }
+
+    // 18. Admin-Only BBPS Permanent Cache Sync Metadata
+    match /bbpsCacheMeta/{metaId} {
+      allow get: if isAdmin() && metaId == 'global';
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        metaId == 'global' &&
+        isValidBbpsCacheMeta(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        metaId == 'global' &&
+        isValidBbpsCacheMeta(incoming()) &&
+        incoming().metaId == existing().metaId &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'totalCategories', 'totalFastagBillers', 'totalEchallanBillers',
+          'totalBillerDetails', 'lastSuccessfulSyncIso', 'lastSyncStatus',
+          'apiCallsMade', 'failedSyncAttempts', 'lastErrorMessage',
+          'updatedBy', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 19. Admin-Only Granular KwikAPI Endpoint Request Counters
+    match /bbpsApiStats/{metricKey} {
+      allow get: if isAdmin() && isValidId(metricKey);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(metricKey) &&
+        isValidBbpsApiStat(incoming()) &&
+        incoming().metricKey == metricKey &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        isValidId(metricKey) &&
+        isValidBbpsApiStat(incoming()) &&
+        incoming().metricKey == existing().metricKey &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'label', 'totalRequests', 'successCount', 'failedCount',
+          'lastRequestAtIso', 'lastStatus', 'lastMessage', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 20. Admin-Only Immutable Synchronization History
+    match /bbpsSyncHistory/{runId} {
+      allow get: if isAdmin() && isValidId(runId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(runId) &&
+        isValidBbpsSyncRun(incoming()) &&
+        incoming().runId == runId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 21. Partner Applications (Keyed by userId — prevents duplicate applications per account)
+    match /partnerApplications/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidPartnerApplication(incoming()) &&
+        incoming().userId == userId &&
+        incoming().termsAccepted == true &&
+        incoming().privacyAccepted == true &&
+        incoming().applicationStatus == 'payment_pending' &&
+        incoming().paymentStatus == 'payment_pending' &&
+        incoming().registrationFee == expectedPartnerRegistrationFee() &&
+        incoming().latestPaymentId == '' &&
+        incoming().latestUtr == '' &&
+        incoming().partnerId == '' &&
+        incoming().adminRemarks == '' &&
+        incoming().rejectionReason == '' &&
+        incoming().refundStatus == 'not_applicable' &&
+        incoming().refundReference == '' &&
+        incoming().approvedBy == '' &&
+        incoming().approvedAtIso == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPartnerApplication(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().applicationRef == existing().applicationRef &&
+        incoming().registrationFee == existing().registrationFee &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'applicationStatus', 'paymentStatus', 'partnerId', 'adminRemarks',
+              'correctionFields', 'rejectionReason', 'refundStatus', 'refundReference',
+              'approvedBy', 'approvedAtIso', 'history', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            existing().paymentStatus in ['payment_pending', 'failed'] &&
+            incoming().paymentStatus == 'pending_verification' &&
+            incoming().applicationStatus == 'pending_admin_review' &&
+            incoming().latestUtr.size() >= 6 &&
+            incoming().latestPaymentId.size() >= 6 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'latestPaymentId', 'latestUtr', 'paymentStatus', 'applicationStatus',
+              'history', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            existing().applicationStatus == 'correction_required' &&
+            incoming().applicationStatus == 'under_review' &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().partnerId == existing().partnerId &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'mobile', 'whatsapp', 'shopName', 'businessType',
+              'businessAddress', 'areaLocality', 'city', 'state', 'pinCode',
+              'shopPhotoUrl', 'shopPhotoName', 'businessProofType',
+              'businessProofUrl', 'businessProofName', 'applicationStatus',
+              'correctionFields', 'history', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 22. Partner Profiles (Master RBAC & Partner Pricing Source of Truth — Admin-created ONLY)
+    match /partnerProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        isValidId(userId) &&
+        isValidPartnerProfile(incoming()) &&
+        incoming().userId == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/partnerApplications/$(userId));
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidPartnerProfile(incoming()) &&
+        incoming().userId == existing().userId &&
+        incoming().partnerId == existing().partnerId &&
+        incoming().applicationRef == existing().applicationRef &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'mobile', 'whatsapp', 'email', 'shopName', 'businessType',
+              'businessAddress', 'areaLocality', 'city', 'state', 'pinCode',
+              'shopPhotoUrl', 'shopPhotoName', 'businessProofType',
+              'businessProofUrl', 'businessProofName', 'accountStatus',
+              'suspensionReason', 'pendingChangeRequest', 'updatedAt'
+            ])
+          ) ||
+          (
+            isOwner(userId) &&
+            existing().accountStatus == 'active' &&
+            incoming().accountStatus == existing().accountStatus &&
+            incoming().applicationStatus == existing().applicationStatus &&
+            incoming().paymentStatus == existing().paymentStatus &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'whatsapp', 'pendingChangeRequest', 'updatedAt'
+            ])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // 23. Partner Registration Payments (₹199 One-Time Lifetime Fee — Admin-verified ONLY)
+    match /partnerPayments/{paymentId} {
+      allow get: if isSignedIn() && isValidId(paymentId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(paymentId) &&
+        isValidPartnerPayment(incoming()) &&
+        incoming().paymentId == paymentId &&
+        incoming().userId == request.auth.uid &&
+        incoming().amount == expectedPartnerRegistrationFee() &&
+        incoming().verificationStatus == 'pending_verification' &&
+        incoming().verifiedBy == '' &&
+        incoming().verifiedAtIso == '' &&
+        incoming().failureReason == '' &&
+        incoming().refundStatus == 'not_applicable' &&
+        incoming().refundReference == '' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/partnerApplications/$(request.auth.uid));
+      allow update: if isAdmin() &&
+        isValidId(paymentId) &&
+        isValidPartnerPayment(incoming()) &&
+        incoming().paymentId == existing().paymentId &&
+        incoming().userId == existing().userId &&
+        incoming().applicationRef == existing().applicationRef &&
+        incoming().amount == existing().amount &&
+        incoming().transactionId == existing().transactionId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'verificationStatus', 'verifiedBy', 'verifiedAtIso',
+          'failureReason', 'refundStatus', 'refundReference', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // 24. Partner Notifications
+    match /partnerNotifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(notificationId) &&
+        isValidPartnerNotification(incoming()) &&
+        incoming().notificationId == notificationId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            incoming().userId == request.auth.uid &&
+            incoming().eventType in ['registration_submitted', 'payment_submitted', 'correction_submitted']
+          )
+        );
+      allow update: if isVerifiedUser() &&
+        isValidId(notificationId) &&
+        isValidPartnerNotification(incoming()) &&
+        incoming().notificationId == existing().notificationId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().userId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // 25. Partner Support Tickets
+    match /partnerSupportTickets/{ticketId} {
+      allow get: if isSignedIn() && isValidId(ticketId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(ticketId) &&
+        isValidPartnerSupportTicket(incoming()) &&
+        incoming().ticketId == ticketId &&
+        incoming().userId == request.auth.uid &&
+        incoming().status == 'open' &&
+        incoming().replies.size() == 0 &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(ticketId) &&
+        isValidPartnerSupportTicket(incoming()) &&
+        incoming().ticketId == existing().ticketId &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'replies', 'updatedAt'])
+          ) ||
+          (
+            existing().userId == request.auth.uid &&
+            existing().status != 'closed' &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['replies', 'updatedAt'])
+          )
+        );
+      allow delete: if isAdmin() && isValidId(ticketId);
+    }
+
+    // 26. Partner Activity Logs (Append-only)
+    match /partnerActivityLogs/{logId} {
+      allow get: if isSignedIn() && isValidId(logId) && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(logId) &&
+        isValidPartnerActivityLog(incoming()) &&
+        incoming().logId == logId &&
+        incoming().actorUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        (
+          (isAdmin() && incoming().actorRole == 'admin') ||
+          (incoming().userId == request.auth.uid && incoming().actorRole == 'partner')
+        );
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // 27. Partner ID Monotonic Sequence Counter (Admin-only)
+    match /partnerCounters/{counterId} {
+      allow get: if isAdmin() && counterId == 'sequence';
+      allow list: if isAdmin();
+      allow create: if isAdmin() &&
+        counterId == 'sequence' &&
+        isValidPartnerCounter(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow update: if isAdmin() &&
+        counterId == 'sequence' &&
+        isValidPartnerCounter(incoming()) &&
+        incoming().lastNumber >= existing().lastNumber &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['lastNumber', 'updatedBy', 'updatedAt']);
+      allow delete: if false;
+    }
+  }
+}

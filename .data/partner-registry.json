@@ -1,0 +1,11 @@
+{
+  "pricing": {
+    "normalReportPrice": 40,
+    "partnerReportPrice": 20,
+    "partnerRegistrationFee": 255,
+    "updatedAtIso": "2026-12-09T18:25:47.245Z",
+    "updatedBy": "system"
+  },
+  "partners": {},
+  "documents": {}
+}

@@ -1,0 +1,6 @@
+{
+  "name": "VahanSetu — Vehicle & Driving Licence Verification Portal",
+  "description": "Verify Indian vehicle registration (RC) and driving licence (DL) records with instant free masked previews, verified ₹40 UPI QR payments, and downloadable PDF reports in English and Hindi.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
