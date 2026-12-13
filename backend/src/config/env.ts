@@ -49,7 +49,7 @@ export interface BackendEnvConfig {
 const DEFAULT_OWNER_ADMIN_EMAIL = 'ramchu819@gmail.com';
 const CASHFREE_PROD_BASE = 'https://api.cashfree.com/pg';
 const DEFAULT_CASHFREE_API_VERSION = '2025-01-01';
-const DEFAULT_WAY2API_BASE = 'https://way2api.com/api/v1';
+const DEFAULT_WAY2API_BASE = 'https://app.way2api.com/api/v1';
 
 function readEnv(key: string): string {
   return (process.env[key] || '').trim();
