@@ -120,18 +120,25 @@ export async function signUpWithEmailPassword(
   };
 }
 
+
 export async function signInWithGoogleOAuth(): Promise<void> {
   const client = assertSupabaseConfigured();
+
   const { error } = await client.auth.signInWithOAuth({
     provider: 'google',
     options: {
       redirectTo: `${window.location.origin}/dashboard`,
+      queryParams: {
+        prompt: 'select_account',
+      },
     },
   });
+
   if (error) {
     throw new Error(error.message || 'Unable to start Google sign-in.');
   }
 }
+
 
 export async function sendPasswordReset(email: string): Promise<void> {
   const client = assertSupabaseConfigured();
