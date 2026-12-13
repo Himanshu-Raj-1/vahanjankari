@@ -9,6 +9,7 @@ import {
   FileText,
   History,
   LifeBuoy,
+  Mail,
   RefreshCw,
   Search,
   Send,
@@ -16,6 +17,7 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
+import { resendVerificationEmail } from '../lib/supabase';
 import { usePortal } from '../context/PortalContext';
 import { SeoHead } from '../components/SeoHead';
 import {
@@ -133,9 +135,11 @@ export function UserDashboardPage() {
     message: '',
   });
   const [ticketSaved, setTicketSaved] = useState('');
+  const [resendingVerify, setResendingVerify] = useState(false);
+  const [verifyNotice, setVerifyNotice] = useState('');
 
   const loadAll = useCallback(async () => {
-    if (!user) return;
+    if (!user || !user.emailVerified) return;
     setLoading(true);
     setError('');
     try {
@@ -335,10 +339,70 @@ export function UserDashboardPage() {
           <button
             type="button"
             onClick={() => openAuthModal('Sign in to access your customer dashboard.')}
-            className="btn-press px-6 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-xl shadow-xs"
+            className="btn-press px-6 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-xl shadow-xs cursor-pointer"
           >
             {t.nav.signIn}
           </button>
+        </div>
+      </PageTransition>
+    );
+  }
+
+  if (!user.emailVerified) {
+    return (
+      <PageTransition className="max-w-lg mx-auto px-4 py-16 text-center">
+        <SeoHead pageKey="dashboard" noindex />
+        <div className="surface-card rounded-2xl p-8 sm:p-10 space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-400 inline-flex items-center justify-center mx-auto">
+            <Mail className="w-5 h-5" />
+          </div>
+          <h1 className="text-xl font-bold text-navy-900 dark:text-white">
+            Verify Your Email Address
+          </h1>
+          <p className="text-sm text-[#64748B] dark:text-slate-400 leading-relaxed">
+            Please verify <strong className="text-navy-900 dark:text-white">{user.email}</strong>{' '}
+            using the confirmation link in your inbox before accessing your dashboard and orders.
+          </p>
+          {verifyNotice && (
+            <div className="p-3 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900/60 text-xs text-emerald-800 dark:text-emerald-300">
+              {verifyNotice}
+            </div>
+          )}
+          <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
+            {user.email && (
+              <button
+                type="button"
+                disabled={resendingVerify}
+                onClick={async () => {
+                  if (!user.email) return;
+                  setResendingVerify(true);
+                  setVerifyNotice('');
+                  try {
+                    await resendVerificationEmail(user.email);
+                    setVerifyNotice(
+                      `Verification email resent to ${user.email}. Check your inbox and spam folder.`,
+                    );
+                  } catch (err) {
+                    setVerifyNotice(
+                      err instanceof Error ? err.message : 'Unable to resend verification email.',
+                    );
+                  } finally {
+                    setResendingVerify(false);
+                  }
+                }}
+                className="btn-press px-5 py-2.5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-60 rounded-xl shadow-xs cursor-pointer"
+              >
+                {resendingVerify ? 'Sending...' : 'Resend Verification Email'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void refreshProfile()}
+              className="px-5 py-2.5 text-sm font-semibold text-navy-900 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-xl transition-colors cursor-pointer"
+            >
+              I Have Verified
+            </button>
+          </div>
         </div>
       </PageTransition>
     );

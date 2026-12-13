@@ -340,6 +340,7 @@ export function PartnerRegisterPage() {
 
   async function handleSubmitApplication(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
     setError('');
     setEmailAuthDisabledHint(false);
     const err = validateStep(4);
@@ -353,7 +354,7 @@ export function PartnerRegisterPage() {
       let current = user;
       if (!current) {
         if (authMethod === 'google') {
-          await signInWithGoogleOAuth();
+          await signInWithGoogleOAuth('/partner/register');
           return;
         }
         const signup = await signUpWithEmailPassword(
@@ -392,6 +393,7 @@ export function PartnerRegisterPage() {
   }
 
   async function handleConfirmEmailVerified() {
+    if (submitting) return;
     setError('');
     setSubmitting(true);
     try {
@@ -417,6 +419,7 @@ export function PartnerRegisterPage() {
   }
 
   async function handleGoogleQuickSubmit() {
+    if (submitting) return;
     setError('');
     if (!termsAccepted || !privacyAccepted) {
       setError('Please accept both Partner Terms & Conditions and Partner Privacy Policy first.');
@@ -424,7 +427,7 @@ export function PartnerRegisterPage() {
     }
     setSubmitting(true);
     try {
-      await signInWithGoogleOAuth();
+      await signInWithGoogleOAuth('/partner/register');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
       setSubmitting(false);

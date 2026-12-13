@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
-  isPrimaryAdminUser,
   mapSupabaseUser,
   signOutSupabase,
   supabase,
@@ -67,7 +67,7 @@ interface PortalContextValue {
   blogArticles: BlogArticleRecord[];
   refreshPortalSettings: () => Promise<void>;
   refreshSeoData: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
+  refreshProfile: () => Promise<{ isAdmin: boolean }>;
   refreshPartnerState: () => Promise<void>;
   authModal: AuthModalRequest;
   openAuthModal: (reason?: string, onSuccess?: () => void) => void;
@@ -78,6 +78,7 @@ interface PortalContextValue {
 const PortalContext = createContext<PortalContextValue | null>(null);
 
 export function PortalProvider({ children }: { children: React.ReactNode }) {
+  const navigate = useNavigate();
   const [user, setUser] = useState<AppAuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [partnerApplication, setPartnerApplication] = useState<PartnerApplicationDoc | null>(null);
@@ -242,7 +243,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const syncUserState = useCallback(
-    async (authUser: AppAuthUser | null) => {
+    async (authUser: AppAuthUser | null): Promise<{ isAdmin: boolean }> => {
       const seq = ++syncSeqRef.current;
 
       if (!authUser) {
@@ -252,61 +253,92 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         setPartnerProfile(null);
         setIsAdmin(false);
         setAuthReady(true);
-        return;
+        return { isAdmin: false };
       }
 
-      const optimisticAdmin =
-        Boolean(authUser.emailVerified) && isPrimaryAdminUser(authUser);
       setUser(authUser);
-      setIsAdmin(optimisticAdmin);
-      setAuthReady(true);
 
       if (!authUser.emailVerified) {
         setProfile(null);
         setPartnerApplication(null);
         setPartnerProfile(null);
-        return;
+        setIsAdmin(false);
+        setAuthReady(true);
+        return { isAdmin: false };
       }
 
-      const verifyPromise = verifySessionWithServer(5000)
-        .then((verified) => Boolean(verified.user?.isAdmin))
-        .catch(() => optimisticAdmin);
+      let serverAdmin = false;
+      let sessionRejected = false;
+
+      const verifyPromise = verifySessionWithServer(6000)
+        .then((verified) => {
+          serverAdmin = Boolean(verified.user?.isAdmin);
+          return serverAdmin;
+        })
+        .catch((err: unknown) => {
+          const status = (err as { status?: number })?.status;
+          if (status === 401) {
+            sessionRejected = true;
+          }
+          // Fail closed on admin checks — never trust frontend email/client flags
+          return false;
+        });
 
       const ensureProfileWithRetry = async (): Promise<UserProfileDoc | null> => {
         try {
-          return await ensureUserProfile(authUser, optimisticAdmin, languageRef.current);
+          return await ensureUserProfile(authUser, false, languageRef.current);
         } catch (err) {
+          const status = (err as { status?: number })?.status;
+          if (status === 401) {
+            sessionRejected = true;
+            return null;
+          }
           const msg = err instanceof Error ? err.message : String(err);
           const isTransientNetwork =
             msg.toLowerCase().includes('offline') ||
             msg.toLowerCase().includes('unavailable') ||
             msg.toLowerCase().includes('network');
           if (isTransientNetwork) {
-            await new Promise((r) => setTimeout(r, 2500));
+            await new Promise((r) => setTimeout(r, 2000));
             if (seq !== syncSeqRef.current) return null;
             try {
-              return await ensureUserProfile(authUser, optimisticAdmin, languageRef.current);
-            } catch (retryErr) {
-              console.warn('User profile sync deferred while reconnecting:', retryErr);
+              return await ensureUserProfile(authUser, false, languageRef.current);
+            } catch {
               return null;
             }
           }
-          console.error('Could not sync user profile:', err);
           return null;
         }
       };
 
-      const [serverAdmin, userDoc] = await Promise.all([
+      const [verifiedAdmin, userDoc] = await Promise.all([
         verifyPromise,
         ensureProfileWithRetry(),
       ]);
 
-      if (seq !== syncSeqRef.current) return;
+      if (seq !== syncSeqRef.current) {
+        return { isAdmin: Boolean(verifiedAdmin) };
+      }
+
+      if (sessionRejected) {
+        await signOutSupabase().catch(() => {});
+        if (seq !== syncSeqRef.current) return { isAdmin: false };
+        setUser(null);
+        setProfile(null);
+        setPartnerApplication(null);
+        setPartnerProfile(null);
+        setIsAdmin(false);
+        setAuthReady(true);
+        return { isAdmin: false };
+      }
 
       if (userDoc) {
         setProfile(userDoc);
       }
-      setIsAdmin(Boolean(serverAdmin || userDoc?.role === 'admin'));
+      const resolvedAdmin = Boolean(verifiedAdmin);
+      setIsAdmin(resolvedAdmin);
+      setAuthReady(true);
+      return { isAdmin: resolvedAdmin };
     },
     [],
   );
@@ -323,8 +355,16 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       void syncUserState(mapSupabaseUser(data.session?.user));
     });
 
-    const { data: subscriptionData } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: subscriptionData } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        navigate('/auth/reset-password', { replace: true });
+        return;
+      }
+      if (event === 'SIGNED_OUT') {
+        void syncUserState(null);
+        return;
+      }
       void syncUserState(mapSupabaseUser(session?.user));
     });
 
@@ -332,7 +372,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       mounted = false;
       subscriptionData.subscription.unsubscribe();
     };
-  }, [syncUserState]);
+  }, [navigate, syncUserState]);
 
   useEffect(() => {
     if (!user?.uid || !user.emailVerified) {
@@ -380,13 +420,14 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener('online', handleOnline);
   }, [user, profile, syncUserState]);
 
-  const refreshProfile = useCallback(async () => {
-    if (!supabase) return;
+  const refreshProfile = useCallback(async (): Promise<{ isAdmin: boolean }> => {
+    if (!supabase) return { isAdmin: false };
     const { data } = await supabase.auth.getUser();
     const mapped = mapSupabaseUser(data.user);
     if (mapped) {
-      await syncUserState(mapped);
+      return syncUserState(mapped);
     }
+    return { isAdmin: false };
   }, [syncUserState]);
 
   const refreshPartnerState = useCallback(async () => {

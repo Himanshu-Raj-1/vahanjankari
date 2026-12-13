@@ -386,9 +386,9 @@ export function AdminDashboardPage() {
               Admin Access Required
             </h1>
             <p className="text-sm text-muted dark:text-slate-400 leading-relaxed">
-              This console is restricted to server-verified portal administrators. Sign in with the
-              authorized administrator email or Google account to manage UTR verifications, pricing,
-              and UPI QR settings.
+              This console is restricted to server-verified portal administrators. Sign in with an
+              authorized administrator email or Google account to manage Cashfree payments,
+              partners, orders, and portal settings.
             </p>
           </div>
           <button

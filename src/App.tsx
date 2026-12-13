@@ -107,6 +107,12 @@ const PartnerLegalPage = lazyWithRetry(() =>
 const PartnerPanelPage = lazyWithRetry(() =>
   import('./pages/PartnerPanelPage').then((m) => ({ default: m.PartnerPanelPage })),
 );
+const AuthCallbackPage = lazyWithRetry(() =>
+  import('./pages/AuthCallbackPage').then((m) => ({ default: m.AuthCallbackPage })),
+);
+const ResetPasswordPage = lazyWithRetry(() =>
+  import('./pages/ResetPasswordPage').then((m) => ({ default: m.ResetPasswordPage })),
+);
 
 function RouteLoadingFallback() {
   return (
@@ -203,6 +209,10 @@ export default function App() {
                 <Route path="/partner/profile" element={<PartnerPanelPage />} />
                 <Route path="/partner/notifications" element={<PartnerPanelPage />} />
                 <Route path="/partner/support" element={<PartnerPanelPage />} />
+
+                {/* Authentication Callback & Password Recovery Routes */}
+                <Route path="/auth/callback" element={<AuthCallbackPage />} />
+                <Route path="/auth/reset-password" element={<ResetPasswordPage />} />
 
                 {/* Private / Account Routes (noindex enforced) */}
                 <Route path="/payment/:orderId" element={<PaymentOrderPage />} />

@@ -15,6 +15,7 @@ export interface AuthenticatedUser {
   displayName: string;
   isAdmin: boolean;
   role: 'user' | 'partner' | 'admin';
+  accountStatus?: 'active' | 'suspended';
 }
 
 export interface AuthenticatedRequest extends Request {
@@ -36,35 +37,52 @@ function extractBearerToken(req: Request): string {
   return '';
 }
 
-async function resolveAdminStatusFromDbOrEnv(userId: string, email: string): Promise<boolean> {
+async function resolveUserAuthorizationFromDbOrEnv(
+  userId: string,
+  email: string,
+): Promise<{ isAdmin: boolean; accountStatus: 'active' | 'suspended' }> {
   const cfg = getEnvConfig();
   const normalizedEmail = email.trim().toLowerCase();
-  if (normalizedEmail && cfg.adminEmails.includes(normalizedEmail)) {
-    return true;
-  }
+  const envIsAdmin = Boolean(normalizedEmail && cfg.adminEmails.includes(normalizedEmail));
 
   const db = getDb();
-  if (!db) return false;
+  if (!db) {
+    return { isAdmin: envIsAdmin, accountStatus: 'active' };
+  }
 
   try {
-    const roles = await db
-      .select({ role: userRoles.role })
-      .from(userRoles)
-      .where(eq(userRoles.userId, userId));
-    if (roles.some((r) => r.role === 'admin')) {
-      return true;
+    const [roles, profileRows] = await Promise.all([
+      db
+        .select({ role: userRoles.role })
+        .from(userRoles)
+        .where(eq(userRoles.userId, userId)),
+      db
+        .select({ role: profiles.role, status: profiles.status })
+        .from(profiles)
+        .where(eq(profiles.id, userId))
+        .limit(1),
+    ]);
+
+    const profile = profileRows[0];
+    const accountStatus: 'active' | 'suspended' =
+      profile?.status === 'suspended' ? 'suspended' : 'active';
+
+    if (accountStatus === 'suspended') {
+      return { isAdmin: false, accountStatus: 'suspended' };
     }
-    const [profile] = await db
-      .select({ role: profiles.role, status: profiles.status })
-      .from(profiles)
-      .where(eq(profiles.id, userId))
-      .limit(1);
-    return Boolean(profile && profile.role === 'admin' && profile.status === 'active');
+
+    const hasDbAdminRole =
+      roles.some((r) => r.role === 'admin') || Boolean(profile && profile.role === 'admin');
+
+    return {
+      isAdmin: envIsAdmin || hasDbAdminRole,
+      accountStatus: 'active',
+    };
   } catch (err) {
-    logger.warn('Failed checking server-side admin role in PostgreSQL', {
+    logger.warn('Failed checking server-side user authorization in PostgreSQL', {
       message: err instanceof Error ? err.message : String(err),
     });
-    return false;
+    return { isAdmin: envIsAdmin, accountStatus: 'active' };
   }
 }
 
@@ -88,12 +106,18 @@ export async function verifySupabaseAccessToken(token: string): Promise<Authenti
   const u = data.user;
   const email = (u.email || '').trim().toLowerCase();
   const meta = (u.user_metadata || {}) as Record<string, unknown>;
+  const givenName = typeof meta.given_name === 'string' ? meta.given_name.trim() : '';
+  const familyName = typeof meta.family_name === 'string' ? meta.family_name.trim() : '';
+  const combinedName = `${givenName} ${familyName}`.trim();
+
   const displayName = String(
-    meta.full_name || meta.name || (email ? email.split('@')[0] : 'Portal User'),
+    meta.full_name || meta.name || combinedName || (email ? email.split('@')[0] : 'Portal User'),
   ).slice(0, 100);
   const phoneNumber = String(u.phone || meta.phone_number || '').slice(0, 20);
-  const emailVerified = Boolean(u.email_confirmed_at);
-  const isAdmin = await resolveAdminStatusFromDbOrEnv(u.id, email);
+  const confirmedAt =
+    u.email_confirmed_at || (u as unknown as { confirmed_at?: string | null }).confirmed_at;
+  const emailVerified = Boolean(confirmedAt);
+  const { isAdmin, accountStatus } = await resolveUserAuthorizationFromDbOrEnv(u.id, email);
 
   return {
     id: u.id,
@@ -104,6 +128,7 @@ export async function verifySupabaseAccessToken(token: string): Promise<Authenti
     displayName,
     isAdmin,
     role: isAdmin ? 'admin' : 'user',
+    accountStatus,
   };
 }
 
@@ -121,6 +146,9 @@ export async function requireAuth(
     if (!authUser) {
       throw new UnauthorizedError('Invalid or expired session token. Please sign in again.');
     }
+    if (authUser.accountStatus === 'suspended') {
+      throw new ForbiddenError('Your account has been suspended. Please contact support.');
+    }
     (req as AuthenticatedRequest).authUser = authUser;
     next();
   } catch (err) {
@@ -137,7 +165,7 @@ export async function optionalAuth(
     const token = extractBearerToken(req);
     if (token) {
       const authUser = await verifySupabaseAccessToken(token);
-      if (authUser) {
+      if (authUser && authUser.accountStatus !== 'suspended') {
         (req as AuthenticatedRequest).authUser = authUser;
       }
     }

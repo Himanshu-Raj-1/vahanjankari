@@ -10,9 +10,13 @@ import {
   Loader2,
   Lock,
   Mail,
+  RefreshCw,
   ShieldCheck,
 } from 'lucide-react';
 import {
+  AuthFlowError,
+  isValidEmail,
+  resendVerificationEmail,
   sendPasswordReset,
   signInWithEmailPassword,
   signInWithGoogleOAuth,
@@ -31,6 +35,8 @@ export function PartnerLoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [resetMode, setResetMode] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [resending, setResending] = useState(false);
+  const [unverifiedEmail, setUnverifiedEmail] = useState('');
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
 
@@ -65,6 +71,9 @@ export function PartnerLoginPage() {
       throw new Error('Please enter your registered mobile number or email address.');
     }
     if (clean.includes('@')) {
+      if (!isValidEmail(clean)) {
+        throw new Error('Please enter a valid email address.');
+      }
       return clean.toLowerCase();
     }
     const res = await resolvePartnerLoginEmailApi(clean);
@@ -73,46 +82,61 @@ export function PartnerLoginPage() {
 
   async function handleLoginSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (loading) return;
     setError('');
     setInfo('');
+    setUnverifiedEmail('');
     setLoading(true);
+    let resolvedEmail = '';
     try {
-      const email = await resolveLoginEmail(identifier);
+      resolvedEmail = await resolveLoginEmail(identifier);
       if (resetMode) {
-        await sendPasswordReset(email);
-        setInfo(`Password reset link sent to ${email}. Check your inbox and spam folder.`);
+        await sendPasswordReset(resolvedEmail);
+        setInfo(`Password reset link sent to ${resolvedEmail}. Check your inbox and spam folder.`);
         setResetMode(false);
         return;
       }
       if (!password) {
         throw new Error('Please enter your password.');
       }
-      const signedInUser = await signInWithEmailPassword(email, password);
-      if (!signedInUser.emailVerified) {
-        setError(
-          'Your email is not verified yet. Please click the verification link sent to your email inbox, then sign in again.',
-        );
-        return;
-      }
+      const signedInUser = await signInWithEmailPassword(resolvedEmail, password);
       await routeAfterAuth(signedInUser.uid);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to sign in.';
-      if (/invalid login credentials|invalid email or password/i.test(msg)) {
+      if (err instanceof AuthFlowError && err.code === 'EMAIL_NOT_CONFIRMED') {
+        setUnverifiedEmail(resolvedEmail);
+        setError(err.message);
+      } else if (err instanceof AuthFlowError && err.code === 'INVALID_CREDENTIALS') {
         setError('Invalid email/mobile or password. Please check your credentials and try again.');
       } else {
-        setError(msg);
+        setError(err instanceof Error ? err.message : 'Unable to sign in.');
       }
     } finally {
       setLoading(false);
     }
   }
 
+  async function handleResendPartnerVerification() {
+    if (!unverifiedEmail || resending) return;
+    setResending(true);
+    setError('');
+    try {
+      await resendVerificationEmail(unverifiedEmail);
+      setInfo(`Verification email resent to ${unverifiedEmail}. Please check your inbox and spam folder.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to resend verification email.');
+    } finally {
+      setResending(false);
+    }
+  }
+
   async function handleGoogleLogin() {
+    if (loading) return;
     setError('');
     setInfo('');
+    setUnverifiedEmail('');
     setLoading(true);
     try {
-      await signInWithGoogleOAuth();
+      await signInWithGoogleOAuth('/partner/dashboard');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Google sign-in failed.');
       setLoading(false);
@@ -136,9 +160,22 @@ export function PartnerLoginPage() {
 
         <div className="rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-7 shadow-xs">
           {error && (
-            <div className="mb-4 flex items-start gap-2.5 rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300">
-              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
-              <span>{error}</span>
+            <div className="mb-4 space-y-2 rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300">
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                <span>{error}</span>
+              </div>
+              {unverifiedEmail && (
+                <button
+                  type="button"
+                  disabled={resending}
+                  onClick={() => void handleResendPartnerVerification()}
+                  className="ml-6 inline-flex items-center gap-1.5 font-semibold underline hover:opacity-80 disabled:opacity-60 cursor-pointer"
+                >
+                  {resending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+                  <span>Resend Verification Email</span>
+                </button>
+              )}
             </div>
           )}
 
