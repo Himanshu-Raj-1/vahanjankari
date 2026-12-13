@@ -142,6 +142,18 @@ function ScrollToTop() {
   return null;
 }
 
+function LegacyPaymentOrderRedirect() {
+  const { search } = useLocation();
+  const params = new URLSearchParams(search);
+  const orderId = params.get('orderId') || params.get('order_id') || '';
+  const cfOrderId = params.get('cf_order_id') || '';
+  if (!orderId) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  const suffix = cfOrderId ? `?cf_order_id=${encodeURIComponent(cfOrderId)}` : '';
+  return <Navigate to={`/payment/${encodeURIComponent(orderId)}${suffix}`} replace />;
+}
+
 export default function App() {
   return (
     <ErrorBoundary>
@@ -216,6 +228,7 @@ export default function App() {
 
                 {/* Private / Account Routes (noindex enforced) */}
                 <Route path="/payment/:orderId" element={<PaymentOrderPage />} />
+                <Route path="/payment-order" element={<LegacyPaymentOrderRedirect />} />
                 <Route path="/dashboard" element={<UserDashboardPage />} />
                 <Route path="/admin" element={<AdminDashboardPage />} />
 

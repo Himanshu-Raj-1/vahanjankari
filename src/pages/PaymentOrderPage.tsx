@@ -21,6 +21,7 @@ import {
   incrementCashfreeReportDownload,
   markCashfreeFirestoreSynced,
   unlockCashfreeVerifiedReport,
+  verifyCashfreePaymentOrder,
   type CashfreeOrderDto,
   type CashfreePurposeDto,
   type CashfreeTransactionDto,
@@ -157,9 +158,30 @@ export function PaymentOrderPage() {
         return;
       }
       setOrder(ord);
-      if (cfStatus.found) {
-        setCashfreeOrder(cfStatus.order);
-        setCashfreeTx(cfStatus.latestTransaction);
+      let activeCfOrder = cfStatus.found ? cfStatus.order : null;
+      let activeCfTx = cfStatus.found ? cfStatus.latestTransaction : null;
+
+      // If Cashfree redirected back with ?cf_order_id=..., verify directly with Cashfree API
+      // even if order.status changed in the background so RC/DL unlocks automatically without race conditions.
+      const urlParams = new URLSearchParams(window.location.search);
+      const returnedCfOrderId = urlParams.get('cf_order_id')?.trim() || '';
+      if (
+        returnedCfOrderId &&
+        !cfStatus.unlockedReport &&
+        activeCfOrder?.paymentStatus !== 'PAID'
+      ) {
+        try {
+          const verifiedRes = await verifyCashfreePaymentOrder(orderId, returnedCfOrderId);
+          activeCfOrder = verifiedRes.order;
+          activeCfTx = verifiedRes.transaction;
+        } catch {
+          // Non-fatal: CashfreeCheckoutCard below still lets user retry verification
+        }
+      }
+
+      if (activeCfOrder) {
+        setCashfreeOrder(activeCfOrder);
+        setCashfreeTx(activeCfTx);
       }
 
       if (cfStatus.unlockedReport) {
@@ -175,9 +197,9 @@ export function PaymentOrderPage() {
 
       setUnlockedReport(null);
 
-      // If Cashfree already verified PAID server-side, immediately auto-unlock report & PDF
+      // If Cashfree verified PAID server-side, immediately auto-unlock RC/DL report & PDF
       if (
-        cfStatus.order?.paymentStatus === 'PAID' &&
+        activeCfOrder?.paymentStatus === 'PAID' &&
         autoUnlockAttemptedRef.current !== ord.orderId
       ) {
         autoUnlockAttemptedRef.current = ord.orderId;

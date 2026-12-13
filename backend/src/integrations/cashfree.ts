@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import { getEnvConfig } from '../config/env.js';
+import { getEnvConfig, type CashfreeCredentialHygiene } from '../config/env.js';
 import { ServiceUnavailableError } from '../utils/errors.js';
 import { logger } from '../utils/logger.js';
 
@@ -50,6 +50,10 @@ export class CashfreeGatewayError extends Error {
   readonly cfCode: string;
   readonly cfMessage: string;
   readonly correlationId: string;
+  readonly cashfreeRequestId: string | null;
+  readonly responseBody: Record<string, unknown>;
+  readonly endpoint: string;
+  readonly apiVersion: string;
 
   constructor(params: {
     httpStatus: number;
@@ -57,6 +61,10 @@ export class CashfreeGatewayError extends Error {
     cfCode: string;
     cfMessage: string;
     correlationId: string;
+    cashfreeRequestId?: string | null;
+    responseBody?: Record<string, unknown>;
+    endpoint?: string;
+    apiVersion?: string;
   }) {
     super(params.cfMessage || `Cashfree API error (HTTP ${params.httpStatus})`);
     this.name = 'CashfreeGatewayError';
@@ -65,6 +73,10 @@ export class CashfreeGatewayError extends Error {
     this.cfCode = params.cfCode;
     this.cfMessage = params.cfMessage;
     this.correlationId = params.correlationId;
+    this.cashfreeRequestId = params.cashfreeRequestId ?? null;
+    this.responseBody = params.responseBody ?? {};
+    this.endpoint = params.endpoint ?? '';
+    this.apiVersion = params.apiVersion ?? '';
   }
 }
 
@@ -91,11 +103,22 @@ export function getCashfreePublicConfig() {
   };
 }
 
-async function requestCashfree<T>(
+interface RawCashfreeResponse<T> {
+  status: number;
+  ok: boolean;
+  data: T;
+  rawBody: Record<string, unknown>;
+  correlationId: string;
+  cashfreeRequestId: string | null;
+  endpoint: string;
+  apiVersion: string;
+}
+
+async function sendCashfreeRequest<T>(
   method: 'GET' | 'POST',
   apiPath: string,
   body?: unknown,
-): Promise<{ status: number; data: T; correlationId: string }> {
+): Promise<RawCashfreeResponse<T>> {
   const cfg = getEnvConfig().cashfree;
   if (!cfg.configured) {
     throw new ServiceUnavailableError(
@@ -126,41 +149,36 @@ async function requestCashfree<T>(
       signal: controller.signal,
     });
 
+    const cashfreeRequestId =
+      res.headers?.get('x-request-id') ||
+      res.headers?.get('cf-request-id') ||
+      res.headers?.get('x-amz-cf-id') ||
+      null;
+
     const text = await res.text();
-    let parsed: unknown = {};
+    let parsed: Record<string, unknown> = {};
     try {
-      parsed = text ? JSON.parse(text) : {};
+      const json: unknown = text ? JSON.parse(text) : {};
+      parsed =
+        json && typeof json === 'object' && !Array.isArray(json)
+          ? (json as Record<string, unknown>)
+          : { data: json };
     } catch {
-      parsed = { message: text.slice(0, 200) };
+      parsed = { message: text.slice(0, 300) };
     }
 
-    if (!res.ok) {
-      const errObj = (parsed && typeof parsed === 'object' ? parsed : {}) as Record<string, unknown>;
-      const cfType = String(errObj.type || 'gateway_error');
-      const cfCode = String(errObj.code || `http_${res.status}`);
-      const cfMessage = String(errObj.message || `Cashfree returned HTTP ${res.status}`);
-
-      logger.warn('Cashfree Production API returned non-2xx', {
-        method,
-        apiPath,
-        httpStatus: res.status,
-        cfType,
-        cfCode,
-        correlationId,
-      });
-
-      throw new CashfreeGatewayError({
-        httpStatus: res.status,
-        cfType,
-        cfCode,
-        cfMessage,
-        correlationId,
-      });
-    }
-
-    return { status: res.status, data: parsed as T, correlationId };
+    return {
+      status: res.status,
+      ok: res.ok,
+      data: (Array.isArray(parsed.data) && text.trim().startsWith('[') ? parsed.data : parsed) as T,
+      rawBody: parsed,
+      correlationId,
+      cashfreeRequestId,
+      endpoint: url,
+      apiVersion: cfg.apiVersion,
+    };
   } catch (err) {
-    if (err instanceof CashfreeGatewayError || err instanceof ServiceUnavailableError) {
+    if (err instanceof ServiceUnavailableError) {
       throw err;
     }
     logger.error('Cashfree Production network failure', {
@@ -175,6 +193,52 @@ async function requestCashfree<T>(
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function requestCashfree<T>(
+  method: 'GET' | 'POST',
+  apiPath: string,
+  body?: unknown,
+): Promise<{ status: number; data: T; correlationId: string; cashfreeRequestId: string | null }> {
+  const response = await sendCashfreeRequest<T>(method, apiPath, body);
+
+  if (!response.ok) {
+    const errObj = response.rawBody;
+    const cfType = String(errObj.type || 'gateway_error');
+    const cfCode = String(errObj.code || `http_${response.status}`);
+    const cfMessage = String(errObj.message || `Cashfree returned HTTP ${response.status}`);
+
+    logger.warn('Cashfree Production API returned non-2xx', {
+      method,
+      endpoint: response.endpoint,
+      apiVersion: response.apiVersion,
+      httpStatus: response.status,
+      cfType,
+      cfCode,
+      cfMessage,
+      correlationId: response.correlationId,
+      cashfreeRequestId: response.cashfreeRequestId,
+    });
+
+    throw new CashfreeGatewayError({
+      httpStatus: response.status,
+      cfType,
+      cfCode,
+      cfMessage,
+      correlationId: response.correlationId,
+      cashfreeRequestId: response.cashfreeRequestId,
+      responseBody: errObj,
+      endpoint: response.endpoint,
+      apiVersion: response.apiVersion,
+    });
+  }
+
+  return {
+    status: response.status,
+    data: response.data,
+    correlationId: response.correlationId,
+    cashfreeRequestId: response.cashfreeRequestId,
+  };
 }
 
 export async function createCashfreeOrderRemote(
@@ -207,7 +271,7 @@ export async function fetchCashfreeOrderPaymentsRemote(
 /**
  * Verifies Cashfree webhook signature strictly using raw request body:
  *   signature = Base64(HMAC-SHA256(webhookTimestamp + rawBody, webhookSecret))
- * Also enforces replay-window check (default ±10 minutes) when timestamp is numeric epoch.
+ * Also enforces replay-window check (default ±15 minutes) when timestamp is numeric epoch.
  */
 export function verifyCashfreeWebhookSignature(params: {
   rawBody: string;
@@ -223,7 +287,6 @@ export function verifyCashfreeWebhookSignature(params: {
     return { valid: false, reason: 'Missing required webhook signature or timestamp headers' };
   }
 
-  // Optional replay-window validation (Cashfree sends millisecond or second epoch)
   const numericTs = Number(params.timestamp);
   if (Number.isFinite(numericTs) && numericTs > 0) {
     const tsMs = numericTs > 1e12 ? numericTs : numericTs * 1000;
@@ -251,13 +314,226 @@ export function verifyCashfreeWebhookSignature(params: {
   };
 }
 
-export async function runCashfreeProductionDiagnostic(adminUid: string) {
+export interface CashfreeAuthProbeResult {
+  endpoint: string;
+  method: 'GET';
+  httpStatus: number | null;
+  authenticated: boolean;
+  classification:
+    | 'AUTHENTICATION_SUCCESS'
+    | 'AUTHENTICATION_FAILED'
+    | 'FORBIDDEN'
+    | 'BAD_REQUEST'
+    | 'NETWORK_ERROR';
+  cashfreeRequestId: string | null;
+  correlationId: string | null;
+  responseBody: Record<string, unknown>;
+}
+
+export interface CashfreeFullDiagnosticReport {
+  result:
+    | 'AUTHENTICATION_SUCCESS'
+    | 'AUTHENTICATION_FAILED'
+    | 'REQUEST_VALIDATION_FAILED'
+    | 'FORBIDDEN'
+    | 'NETWORK_ERROR';
+  authenticated: boolean;
+  httpStatus: number | null;
+  orderId: string | null;
+  orderStatus: string | null;
+  hasPaymentSessionId: boolean;
+  cashfreeType: string | null;
+  cashfreeCode: string | null;
+  cashfreeMessage: string | null;
+  correlationId: string | null;
+  cashfreeRequestId: string | null;
+  responseBody: Record<string, unknown>;
+  environment: 'PRODUCTION';
+  apiVersion: string;
+  endpoint: string;
+  checkedAtIso: string;
+  note: string;
+  hygiene: CashfreeCredentialHygiene;
+  authProbe: CashfreeAuthProbeResult;
+}
+
+function buildAuthFailureDiagnosis(
+  httpStatus: number,
+  cfCode: string,
+  cfMessage: string,
+  hygiene: CashfreeCredentialHygiene,
+): string {
+  if (httpStatus === 401) {
+    if (hygiene.suspectedIssue === 'SANDBOX_CREDENTIALS_IN_PRODUCTION') {
+      return 'Cashfree Production returned HTTP 401 because Sandbox credentials (TEST* / cfsk_ma_test_*) are configured in Render against the Production endpoint https://api.cashfree.com/pg. Replace with Payment Gateway Production API keys.';
+    }
+    if (hygiene.suspectedIssue === 'CREDENTIALS_APPEAR_SWAPPED') {
+      return 'Cashfree Production returned HTTP 401 because CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET appear to be swapped in Render environment variables.';
+    }
+    return `Cashfree Production rejected x-client-id / x-client-secret with HTTP 401 (${cfCode}: ${cfMessage}). The request hit the exact official Production PG endpoint https://api.cashfree.com/pg with x-api-version ${hygiene.apiVersionEnvValue} and clean sanitized headers. Verify the active key pair in Cashfree Dashboard -> Payment Gateway -> Developers -> API Keys (not Payouts/SecureID) or share the Cashfree Request ID with Cashfree Support.`;
+  }
+  if (httpStatus === 403) {
+    return `Cashfree Production returned HTTP 403 Forbidden (${cfCode}: ${cfMessage}). Check Cashfree merchant account permissions, Payment Gateway activation status, or IP/domain restrictions.`;
+  }
+  if (httpStatus === 400) {
+    return `Cashfree Production authenticated the credentials but returned HTTP 400 Bad Request (${cfCode}: ${cfMessage}). Inspect the order payload, return_url, or x-api-version.`;
+  }
+  return `Cashfree Production returned HTTP ${httpStatus} (${cfCode}: ${cfMessage}).`;
+}
+
+/**
+ * Step A (Read-Only): Pure Cashfree Production Authentication Probe.
+ * Sends GET /pg/orders/VJ_AUTH_PROBE_NONEXISTENT without creating any order or charge.
+ * HTTP 404 (order_not_found) proves authentication SUCCEEDED.
+ * HTTP 401 proves Cashfree rejected x-client-id / x-client-secret.
+ */
+export async function runCashfreeReadOnlyAuthProbe(): Promise<{
+  environment: 'PRODUCTION';
+  apiVersion: string;
+  checkedAtIso: string;
+  hygiene: CashfreeCredentialHygiene;
+  authProbe: CashfreeAuthProbeResult;
+  diagnosis: string;
+}> {
   const cfg = getEnvConfig();
   const checkedAtIso = new Date().toISOString();
-  const orderId = `VJDIAG_${Date.now()}`;
+  const probePath = '/orders/VJ_AUTH_PROBE_NONEXISTENT';
 
   try {
-    const order = await createCashfreeOrderRemote({
+    const res = await sendCashfreeRequest<Record<string, unknown>>('GET', probePath);
+    const cfCode = String(res.rawBody.code || '');
+    const cfMessage = String(res.rawBody.message || '');
+
+    if (res.status === 404 || res.ok) {
+      const authProbe: CashfreeAuthProbeResult = {
+        endpoint: res.endpoint,
+        method: 'GET',
+        httpStatus: res.status,
+        authenticated: true,
+        classification: 'AUTHENTICATION_SUCCESS',
+        cashfreeRequestId: res.cashfreeRequestId,
+        correlationId: res.correlationId,
+        responseBody: res.rawBody,
+      };
+      return {
+        environment: 'PRODUCTION',
+        apiVersion: cfg.cashfree.apiVersion,
+        checkedAtIso,
+        hygiene: cfg.cashfree.hygiene,
+        authProbe,
+        diagnosis:
+          'Cashfree Production authentication SUCCEEDED (gateway accepted credentials and responded with HTTP 404 for the probe order ID).',
+      };
+    }
+
+    const classification =
+      res.status === 401
+        ? ('AUTHENTICATION_FAILED' as const)
+        : res.status === 403
+          ? ('FORBIDDEN' as const)
+          : ('BAD_REQUEST' as const);
+
+    const authProbe: CashfreeAuthProbeResult = {
+      endpoint: res.endpoint,
+      method: 'GET',
+      httpStatus: res.status,
+      authenticated: res.status !== 401 && res.status !== 403,
+      classification,
+      cashfreeRequestId: res.cashfreeRequestId,
+      correlationId: res.correlationId,
+      responseBody: res.rawBody,
+    };
+
+    return {
+      environment: 'PRODUCTION',
+      apiVersion: cfg.cashfree.apiVersion,
+      checkedAtIso,
+      hygiene: cfg.cashfree.hygiene,
+      authProbe,
+      diagnosis: buildAuthFailureDiagnosis(res.status, cfCode, cfMessage, cfg.cashfree.hygiene),
+    };
+  } catch (err) {
+    const authProbe: CashfreeAuthProbeResult = {
+      endpoint: `${cfg.cashfree.apiBaseUrl}${probePath}`,
+      method: 'GET',
+      httpStatus: null,
+      authenticated: false,
+      classification: 'NETWORK_ERROR',
+      cashfreeRequestId: null,
+      correlationId: null,
+      responseBody: { message: err instanceof Error ? err.message : 'Network failure' },
+    };
+    return {
+      environment: 'PRODUCTION',
+      apiVersion: cfg.cashfree.apiVersion,
+      checkedAtIso,
+      hygiene: cfg.cashfree.hygiene,
+      authProbe,
+      diagnosis: err instanceof Error ? err.message : 'Unable to reach Cashfree Production endpoint.',
+    };
+  }
+}
+
+/**
+ * Two-step live Cashfree Production diagnostic:
+ *   Step A: Read-only auth probe (GET /pg/orders/VJ_AUTH_PROBE_NONEXISTENT) separating auth from payload issues.
+ *   Step B: Controlled ₹1.00 POST /pg/orders session check (only if Step A authenticates; never opens checkout or writes to customer tables).
+ */
+export async function runCashfreeProductionDiagnostic(
+  adminUid: string,
+  requestOrigin?: string,
+): Promise<CashfreeFullDiagnosticReport> {
+  const cfg = getEnvConfig();
+  const checkedAtIso = new Date().toISOString();
+
+  // Step A: Isolate Authentication vs Order Creation
+  const probe = await runCashfreeReadOnlyAuthProbe();
+  if (!probe.authProbe.authenticated) {
+    const status = probe.authProbe.httpStatus;
+    const cfType = String(probe.authProbe.responseBody.type || 'authentication_error');
+    const cfCode = String(probe.authProbe.responseBody.code || `http_${status ?? 'network'}`);
+    const cfMessage = String(probe.authProbe.responseBody.message || probe.diagnosis);
+    const result =
+      status === 401
+        ? ('AUTHENTICATION_FAILED' as const)
+        : status === 403
+          ? ('FORBIDDEN' as const)
+          : status === null
+            ? ('NETWORK_ERROR' as const)
+            : ('REQUEST_VALIDATION_FAILED' as const);
+
+    return {
+      result,
+      authenticated: false,
+      httpStatus: status,
+      orderId: null,
+      orderStatus: null,
+      hasPaymentSessionId: false,
+      cashfreeType: cfType,
+      cashfreeCode: cfCode,
+      cashfreeMessage: cfMessage,
+      correlationId: probe.authProbe.correlationId,
+      cashfreeRequestId: probe.authProbe.cashfreeRequestId,
+      responseBody: probe.authProbe.responseBody,
+      environment: 'PRODUCTION',
+      apiVersion: cfg.cashfree.apiVersion,
+      endpoint: probe.authProbe.endpoint,
+      checkedAtIso,
+      note: probe.diagnosis,
+      hygiene: probe.hygiene,
+      authProbe: probe.authProbe,
+    };
+  }
+
+  // Step B: Verified Auth -> Create ₹1.00 Production Diagnostic Order & Verify payment_session_id
+  const orderId = `VJDIAG_${Date.now()}`;
+  const publicOrigin =
+    requestOrigin && requestOrigin.startsWith('https://')
+      ? requestOrigin.replace(/\/+$/, '')
+      : cfg.frontendUrl;
+
+  try {
+    const res = await sendCashfreeRequest<CashfreeGatewayOrder>('POST', '/orders', {
       order_id: orderId,
       order_amount: 1,
       order_currency: 'INR',
@@ -268,71 +544,98 @@ export async function runCashfreeProductionDiagnostic(adminUid: string) {
         customer_name: 'Admin Auth Diagnostic',
       },
       order_meta: {
-        return_url: `${cfg.frontendUrl}/payment-order?diagnostic=1`,
+        return_url: `${publicOrigin}/admin?diag_order_id=${encodeURIComponent(orderId)}`,
       },
       order_note: 'Controlled INR 1 admin auth diagnostic (no checkout initiated)',
     });
 
-    return {
-      result: 'AUTHENTICATION_SUCCESS' as const,
-      authenticated: true,
-      httpStatus: 200,
-      orderId: order.order_id,
-      orderStatus: order.order_status || 'ACTIVE',
-      cashfreeType: null,
-      cashfreeCode: null,
-      cashfreeMessage: null,
-      correlationId: null,
-      environment: 'PRODUCTION' as const,
-      apiVersion: cfg.cashfree.apiVersion,
-      endpoint: `${cfg.cashfree.apiBaseUrl}/orders`,
-      checkedAtIso,
-      note: 'Cashfree Production credentials authenticated successfully. No customer checkout or charge was initiated.',
-    };
-  } catch (err) {
-    if (err instanceof CashfreeGatewayError) {
+    if (!res.ok) {
+      const cfType = String(res.rawBody.type || 'gateway_error');
+      const cfCode = String(res.rawBody.code || `http_${res.status}`);
+      const cfMessage = String(res.rawBody.message || `Cashfree returned HTTP ${res.status}`);
       const result =
-        err.httpStatus === 401
+        res.status === 401
           ? ('AUTHENTICATION_FAILED' as const)
-          : err.httpStatus === 403
+          : res.status === 403
             ? ('FORBIDDEN' as const)
             : ('REQUEST_VALIDATION_FAILED' as const);
+
       return {
         result,
-        authenticated: err.httpStatus !== 401,
-        httpStatus: err.httpStatus,
+        authenticated: res.status !== 401,
+        httpStatus: res.status,
         orderId: null,
         orderStatus: null,
-        cashfreeType: err.cfType,
-        cashfreeCode: err.cfCode,
-        cashfreeMessage: err.cfMessage,
-        correlationId: err.correlationId,
-        environment: 'PRODUCTION' as const,
+        hasPaymentSessionId: false,
+        cashfreeType: cfType,
+        cashfreeCode: cfCode,
+        cashfreeMessage: cfMessage,
+        correlationId: res.correlationId,
+        cashfreeRequestId: res.cashfreeRequestId,
+        responseBody: res.rawBody,
+        environment: 'PRODUCTION',
         apiVersion: cfg.cashfree.apiVersion,
-        endpoint: `${cfg.cashfree.apiBaseUrl}/orders`,
+        endpoint: res.endpoint,
         checkedAtIso,
-        note:
-          err.httpStatus === 401
-            ? 'Cashfree Production rejected credentials with HTTP 401. Share the correlation ID with Cashfree Support or update CASHFREE_CLIENT_ID / CASHFREE_CLIENT_SECRET.'
-            : `Cashfree returned HTTP ${err.httpStatus} (${err.cfCode}).`,
+        note: buildAuthFailureDiagnosis(res.status, cfCode, cfMessage, cfg.cashfree.hygiene),
+        hygiene: probe.hygiene,
+        authProbe: probe.authProbe,
       };
     }
 
+    const order = res.data;
+    const hasSession = Boolean(order.payment_session_id && String(order.payment_session_id).trim());
     return {
-      result: 'NETWORK_ERROR' as const,
-      authenticated: false,
+      result: 'AUTHENTICATION_SUCCESS',
+      authenticated: true,
+      httpStatus: res.status,
+      orderId: order.order_id,
+      orderStatus: order.order_status || 'ACTIVE',
+      hasPaymentSessionId: hasSession,
+      cashfreeType: null,
+      cashfreeCode: null,
+      cashfreeMessage: null,
+      correlationId: res.correlationId,
+      cashfreeRequestId: res.cashfreeRequestId,
+      responseBody: {
+        cf_order_id: order.cf_order_id ?? null,
+        order_id: order.order_id,
+        order_status: order.order_status || 'ACTIVE',
+        order_amount: order.order_amount ?? 1,
+        order_currency: order.order_currency || 'INR',
+        has_payment_session_id: hasSession,
+      },
+      environment: 'PRODUCTION',
+      apiVersion: cfg.cashfree.apiVersion,
+      endpoint: res.endpoint,
+      checkedAtIso,
+      note: hasSession
+        ? 'Cashfree Production authentication and order/session creation SUCCEEDED. Ready for live ₹40 hosted checkout. No customer charge was initiated.'
+        : 'Cashfree Production authenticated and created the order, but payment_session_id was empty.',
+      hygiene: probe.hygiene,
+      authProbe: probe.authProbe,
+    };
+  } catch (err) {
+    return {
+      result: 'NETWORK_ERROR',
+      authenticated: true,
       httpStatus: null,
       orderId: null,
       orderStatus: null,
+      hasPaymentSessionId: false,
       cashfreeType: 'network_error',
       cashfreeCode: 'network_error',
       cashfreeMessage: err instanceof Error ? err.message : 'Network error',
       correlationId: null,
-      environment: 'PRODUCTION' as const,
+      cashfreeRequestId: null,
+      responseBody: { message: err instanceof Error ? err.message : 'Network error' },
+      environment: 'PRODUCTION',
       apiVersion: cfg.cashfree.apiVersion,
       endpoint: `${cfg.cashfree.apiBaseUrl}/orders`,
       checkedAtIso,
-      note: 'Unable to reach Cashfree Production endpoint.',
+      note: 'Auth probe succeeded, but POST /pg/orders encountered a network error.',
+      hygiene: probe.hygiene,
+      authProbe: probe.authProbe,
     };
   }
 }

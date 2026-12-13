@@ -21,6 +21,7 @@ import {
   adminListCashfreeTransactions,
   adminReconcileCashfreeOrder,
   adminReverifyCashfreeOrder,
+  adminRunCashfreeAuthProbe,
   adminRunCashfreeProductionDiagnostic,
   downloadAdminCashfreeCsv,
   fetchCashfreeConfig,
@@ -29,6 +30,7 @@ import {
   type CashfreePaymentStatusDto,
   type CashfreeProductionDiagnosticDto,
   type CashfreePublicConfigDto,
+  type CashfreeReadOnlyAuthDiagnosticDto,
   type CashfreeReconciliationStatusDto,
 } from '../lib/apiClient';
 
@@ -168,8 +170,9 @@ export function AdminCashfreeManager() {
   const [busyActionId, setBusyActionId] = useState('');
   const [reconcileNote, setReconcileNote] = useState('');
   const [exportingCsv, setExportingCsv] = useState(false);
+  const [runningAuthProbe, setRunningAuthProbe] = useState(false);
+  const [authProbeResult, setAuthProbeResult] = useState<CashfreeReadOnlyAuthDiagnosticDto | null>(null);
   const [runningProdDiag, setRunningProdDiag] = useState(false);
-  const [prodDiagExecuted, setProdDiagExecuted] = useState(false);
   const [prodDiagResult, setProdDiagResult] = useState<CashfreeProductionDiagnosticDto | null>(null);
 
   const loadTransactions = useCallback(async () => {
@@ -291,15 +294,31 @@ export function AdminCashfreeManager() {
     }
   };
 
+  const handleRunReadOnlyAuthProbe = async () => {
+    if (runningAuthProbe || runningProdDiag) return;
+    setRunningAuthProbe(true);
+    setError('');
+    setNotice('');
+    try {
+      const res = await adminRunCashfreeAuthProbe();
+      setAuthProbeResult(res);
+    } catch (err) {
+      setError(
+        err instanceof Error ? err.message : 'Unable to run read-only Cashfree auth probe.',
+      );
+    } finally {
+      setRunningAuthProbe(false);
+    }
+  };
+
   const handleRunProductionDiagnostic = async () => {
-    if (runningProdDiag || prodDiagExecuted) return;
+    if (runningProdDiag || runningAuthProbe) return;
     setRunningProdDiag(true);
     setError('');
     setNotice('');
     try {
       const res = await adminRunCashfreeProductionDiagnostic();
       setProdDiagResult(res);
-      setProdDiagExecuted(true);
     } catch (err) {
       setError(
         err instanceof Error
@@ -388,67 +407,137 @@ export function AdminCashfreeManager() {
         </div>
       )}
 
-      {/* Temporary Admin-Only ₹1.00 Production Create Order Authentication Diagnostic */}
+      {/* Admin-Only Production Authentication & Order Session Diagnostic */}
       {config && config.environment === 'PRODUCTION' && (
         <div className="surface-card p-4 space-y-3 border border-slate-200 dark:border-slate-700">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="space-y-0.5">
               <div className="text-xs font-bold text-ink dark:text-white">
-                Cashfree Production Authentication Diagnostic (₹1.00 Order Record Only)
+                Cashfree Production Live Authentication &amp; Order Diagnostic
               </div>
               <p className="text-[11px] text-muted dark:text-slate-400">
-                Runs one manual <span className="font-mono">POST /pg/orders</span> check using current server-side Production credentials. Does not open checkout, initiate payment, charge any customer, or write to orders tables.
+                Inspects live server-side Production credential format (zero secrets exposed), tests{' '}
+                <span className="font-mono">GET /pg/orders</span> auth directly, and optionally verifies{' '}
+                <span className="font-mono">POST /pg/orders</span> session creation without initiating checkout or writing to customer tables.
               </p>
             </div>
-            <button
-              type="button"
-              disabled={runningProdDiag || prodDiagExecuted || !config.configured}
-              onClick={() => void handleRunProductionDiagnostic()}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-50 rounded-lg whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              {runningProdDiag ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  Running Test...
-                </>
-              ) : prodDiagExecuted ? (
-                'Diagnostic Executed (1x)'
-              ) : (
-                'Run ₹1 Production Order Test'
-              )}
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={runningAuthProbe || runningProdDiag || !config.configured}
+                onClick={() => void handleRunReadOnlyAuthProbe()}
+                className="inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-ink dark:text-slate-100 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                {runningAuthProbe ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Checking Auth...
+                  </>
+                ) : (
+                  'Check Auth Only (GET)'
+                )}
+              </button>
+              <button
+                type="button"
+                disabled={runningProdDiag || runningAuthProbe || !config.configured}
+                onClick={() => void handleRunProductionDiagnostic()}
+                className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-50 rounded-lg whitespace-nowrap cursor-pointer"
+              >
+                {runningProdDiag ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    Running Test...
+                  </>
+                ) : (
+                  'Test Auth + ₹1 Session (POST)'
+                )}
+              </button>
+            </div>
           </div>
+
+          {authProbeResult && (
+            <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-hairline dark:border-slate-700 p-3.5 text-xs space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span
+                  className={`font-mono font-bold ${
+                    authProbeResult.authProbe.authenticated
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-red-700 dark:text-red-300'
+                  }`}
+                >
+                  Auth Probe: {authProbeResult.authProbe.classification}
+                </span>
+                <span className="font-mono text-muted dark:text-slate-300">
+                  HTTP {authProbeResult.authProbe.httpStatus ?? 'NETWORK_ERROR'} · API{' '}
+                  {authProbeResult.apiVersion} · {authProbeResult.environment}
+                </span>
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
+                Endpoint: {authProbeResult.authProbe.endpoint}
+                {authProbeResult.authProbe.cashfreeRequestId
+                  ? ` · Cashfree Request ID: ${authProbeResult.authProbe.cashfreeRequestId}`
+                  : ''}
+              </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                Credential Hygiene: ID={authProbeResult.hygiene.clientIdFormat} (len{' '}
+                {authProbeResult.hygiene.clientIdLength}) · Secret=
+                {authProbeResult.hygiene.clientSecretFormat} (len{' '}
+                {authProbeResult.hygiene.clientSecretLength}) · Issue=
+                {authProbeResult.hygiene.suspectedIssue}
+              </div>
+              <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all">
+                Cashfree Body: {JSON.stringify(authProbeResult.authProbe.responseBody)}
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                {authProbeResult.diagnosis}
+              </p>
+            </div>
+          )}
 
           {prodDiagResult && (
             <div className="rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-hairline dark:border-slate-700 p-3.5 text-xs space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-mono font-bold text-ink dark:text-white">
+                <span
+                  className={`font-mono font-bold ${
+                    prodDiagResult.result === 'AUTHENTICATION_SUCCESS'
+                      ? 'text-emerald-700 dark:text-emerald-400'
+                      : 'text-red-700 dark:text-red-300'
+                  }`}
+                >
                   Result: {prodDiagResult.result}
                 </span>
                 <span className="font-mono text-muted dark:text-slate-300">
-                  HTTP {prodDiagResult.httpStatus ?? 'NETWORK_ERROR'} · API {prodDiagResult.apiVersion}
+                  HTTP {prodDiagResult.httpStatus ?? 'NETWORK_ERROR'} · API{' '}
+                  {prodDiagResult.apiVersion} · {prodDiagResult.environment}
                 </span>
               </div>
+              <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
+                Endpoint: {prodDiagResult.endpoint}
+                {prodDiagResult.cashfreeRequestId
+                  ? ` · Cashfree Request ID: ${prodDiagResult.cashfreeRequestId}`
+                  : prodDiagResult.correlationId
+                    ? ` · Correlation ID: ${prodDiagResult.correlationId}`
+                    : ''}
+              </div>
+              {prodDiagResult.hygiene && (
+                <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  Credential Hygiene: ID={prodDiagResult.hygiene.clientIdFormat} (len{' '}
+                  {prodDiagResult.hygiene.clientIdLength}) · Secret=
+                  {prodDiagResult.hygiene.clientSecretFormat} (len{' '}
+                  {prodDiagResult.hygiene.clientSecretLength}) · Issue=
+                  {prodDiagResult.hygiene.suspectedIssue}
+                </div>
+              )}
               {prodDiagResult.orderId && (
                 <div className="font-mono text-emerald-700 dark:text-emerald-400">
                   order_id: {prodDiagResult.orderId}
                   {prodDiagResult.orderStatus ? ` · order_status: ${prodDiagResult.orderStatus}` : ''}
+                  {` · payment_session_id: ${prodDiagResult.hasPaymentSessionId ? 'PRESENT' : 'MISSING'}`}
                 </div>
               )}
-              {(prodDiagResult.cashfreeType || prodDiagResult.cashfreeCode || prodDiagResult.cashfreeMessage) && (
-                <div className="font-mono text-red-700 dark:text-red-300 break-words">
-                  {[
-                    prodDiagResult.cashfreeType ? `type=${prodDiagResult.cashfreeType}` : '',
-                    prodDiagResult.cashfreeCode ? `code=${prodDiagResult.cashfreeCode}` : '',
-                    prodDiagResult.cashfreeMessage ? `message=${prodDiagResult.cashfreeMessage}` : '',
-                  ]
-                    .filter(Boolean)
-                    .join(' | ')}
-                </div>
-              )}
-              {prodDiagResult.correlationId && (
-                <div className="font-mono text-[11px] text-muted dark:text-slate-400">
-                  Request / Correlation ID: {prodDiagResult.correlationId}
+              {prodDiagResult.responseBody && Object.keys(prodDiagResult.responseBody).length > 0 && (
+                <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all">
+                  Cashfree Body: {JSON.stringify(prodDiagResult.responseBody)}
                 </div>
               )}
               <p className="text-[11px] text-slate-600 dark:text-slate-300">{prodDiagResult.note}</p>

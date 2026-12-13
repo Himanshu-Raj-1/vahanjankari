@@ -42,8 +42,12 @@ export interface CashfreeErrorDiagnosticsDto {
   message?: string;
   code?: string;
   type?: string;
+  requestId?: string | null;
+  correlationId?: string | null;
   environment?: 'PRODUCTION';
   apiVersion?: string;
+  endpoint?: string;
+  suspectedIssue?: string;
 }
 
 export interface CashfreePublicConfigDto {
@@ -197,13 +201,14 @@ export async function fetchJsonWithRetry<T>(
       return await parseResponse<T>(res);
     } catch (err) {
       lastError = err;
-      const typed = err as Error & { status?: number; isNonJson?: boolean };
+      const typed = err as Error & { status?: number; code?: string; isNonJson?: boolean };
       const retryable =
-        typed.isNonJson === true ||
-        typed.status === 502 ||
-        typed.status === 503 ||
-        typed.status === 504 ||
-        err instanceof TypeError;
+        typed.code !== 'CASHFREE_ORDER_CREATE_FAILED' &&
+        (typed.isNonJson === true ||
+          typed.status === 502 ||
+          typed.status === 503 ||
+          typed.status === 504 ||
+          err instanceof TypeError);
       if (!retryable || attempt >= maxRetries) throw err;
       await new Promise((r) => setTimeout(r, delays[attempt] ?? 1000));
     }
@@ -948,6 +953,51 @@ export async function downloadAdminCashfreeCsv(filters?: Record<string, string |
   URL.revokeObjectURL(url);
 }
 
+export interface CashfreeCredentialHygieneDto {
+  clientIdPresent: boolean;
+  clientIdLength: number;
+  clientIdSanitizedChanged: boolean;
+  clientIdHadQuotes: boolean;
+  clientIdHadWhitespaceOrControl: boolean;
+  clientIdFormat: string;
+  clientSecretPresent: boolean;
+  clientSecretLength: number;
+  clientSecretSanitizedChanged: boolean;
+  clientSecretHadQuotes: boolean;
+  clientSecretHadWhitespaceOrControl: boolean;
+  clientSecretFormat: string;
+  environmentEnvValue: string;
+  environmentMatchesProduction: boolean;
+  apiVersionEnvValue: string;
+  suspectedIssue: string;
+  notes: string[];
+}
+
+export interface CashfreeAuthProbeDto {
+  endpoint: string;
+  method: 'GET';
+  httpStatus: number | null;
+  authenticated: boolean;
+  classification:
+    | 'AUTHENTICATION_SUCCESS'
+    | 'AUTHENTICATION_FAILED'
+    | 'FORBIDDEN'
+    | 'BAD_REQUEST'
+    | 'NETWORK_ERROR';
+  cashfreeRequestId: string | null;
+  correlationId: string | null;
+  responseBody: Record<string, unknown>;
+}
+
+export interface CashfreeReadOnlyAuthDiagnosticDto {
+  environment: 'PRODUCTION';
+  apiVersion: string;
+  checkedAtIso: string;
+  hygiene: CashfreeCredentialHygieneDto;
+  authProbe: CashfreeAuthProbeDto;
+  diagnosis: string;
+}
+
 export interface CashfreeProductionDiagnosticDto {
   result:
     | 'AUTHENTICATION_SUCCESS'
@@ -959,15 +1009,29 @@ export interface CashfreeProductionDiagnosticDto {
   httpStatus: number | null;
   orderId: string | null;
   orderStatus: string | null;
+  hasPaymentSessionId?: boolean;
   cashfreeType: string | null;
   cashfreeCode: string | null;
   cashfreeMessage: string | null;
   correlationId: string | null;
+  cashfreeRequestId?: string | null;
+  responseBody?: Record<string, unknown>;
   environment: 'PRODUCTION';
   apiVersion: string;
   endpoint: string;
   checkedAtIso: string;
   note: string;
+  hygiene?: CashfreeCredentialHygieneDto;
+  authProbe?: CashfreeAuthProbeDto;
+}
+
+export async function adminRunCashfreeAuthProbe(): Promise<CashfreeReadOnlyAuthDiagnosticDto> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/admin/cashfree/auth-diagnostic'), {
+    method: 'GET',
+    headers,
+  });
+  return parseResponse<CashfreeReadOnlyAuthDiagnosticDto>(res);
 }
 
 export async function adminRunCashfreeProductionDiagnostic(): Promise<CashfreeProductionDiagnosticDto> {

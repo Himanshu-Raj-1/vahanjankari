@@ -1,8 +1,13 @@
-import { Router } from 'express';
+import { Router, type Request } from 'express';
 import { desc, eq } from 'drizzle-orm';
-import { getCashfreePublicConfig, runCashfreeProductionDiagnostic } from '../integrations/cashfree.js';
+import {
+  getCashfreePublicConfig,
+  runCashfreeProductionDiagnostic,
+  runCashfreeReadOnlyAuthProbe,
+} from '../integrations/cashfree.js';
 import { requireAdmin, requireAuth, type AuthenticatedRequest } from '../middleware/auth.js';
 import { paymentApiLimiter, type RequestWithRawBody } from '../middleware/security.js';
+import { getEnvConfig } from '../config/env.js';
 import {
   cashfreeOrders,
   makeId,
@@ -63,6 +68,21 @@ paymentRouter.get(
   }),
 );
 
+function extractRequestOrigin(req: Request): string | undefined {
+  const rawHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+    .split(',')[0]
+    .trim();
+  if (!rawHost || /^localhost(?::|$)|^127\.0\.0\.1(?::|$)/i.test(rawHost)) {
+    return undefined;
+  }
+  const rawProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  const proto = rawProto === 'http' ? 'http' : 'https';
+  return `${proto}://${rawHost}`;
+}
+
 // Create or reuse Cashfree Production Payment Session
 paymentRouter.post(
   '/payments/cashfree/orders',
@@ -81,22 +101,38 @@ paymentRouter.post(
         purpose: parsed.purpose,
         description: parsed.description,
         forceNewAttempt: parsed.forceNewAttempt,
+        requestOrigin: extractRequestOrigin(req),
       });
       res.status(200).json(result);
     } catch (err) {
       if (err instanceof CashfreeGatewayError) {
-        res.status(err.httpStatus === 401 ? 502 : 400).json({
+        const cfg = getEnvConfig().cashfree;
+        const statusCode = err.httpStatus === 401 || err.httpStatus === 403 ? 424 : 400;
+        const diagHint =
+          err.httpStatus === 401
+            ? cfg.hygiene.suspectedIssue === 'SANDBOX_CREDENTIALS_IN_PRODUCTION'
+              ? 'Sandbox API keys detected while targeting Production. Use Payment Gateway Production keys.'
+              : cfg.hygiene.suspectedIssue === 'CREDENTIALS_APPEAR_SWAPPED'
+                ? 'CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET appear to be swapped.'
+                : `Cashfree Production API rejected authentication (${err.cfCode}: ${err.cfMessage}).`
+            : err.cfMessage;
+
+        res.status(statusCode).json({
           error: 'CASHFREE_ORDER_CREATE_FAILED',
-          message:
-            err.httpStatus === 401
-              ? 'Cashfree Production authentication failed. Please verify CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET.'
-              : err.cfMessage,
+          message: err.cashfreeRequestId
+            ? `${diagHint} [Cashfree Request ID: ${err.cashfreeRequestId}]`
+            : diagHint,
           cashfreeError: {
             httpStatus: err.httpStatus,
             code: err.cfCode,
             type: err.cfType,
             message: err.cfMessage,
+            requestId: err.cashfreeRequestId,
+            correlationId: err.correlationId,
             environment: 'PRODUCTION',
+            apiVersion: err.apiVersion || cfg.apiVersion,
+            endpoint: err.endpoint,
+            suspectedIssue: cfg.hygiene.suspectedIssue,
           },
         });
         return;
@@ -381,12 +417,21 @@ paymentRouter.get(
   }),
 );
 
+paymentRouter.get(
+  '/admin/cashfree/auth-diagnostic',
+  requireAdmin,
+  asyncHandler(async (_req, res) => {
+    const result = await runCashfreeReadOnlyAuthProbe();
+    res.json(result);
+  }),
+);
+
 paymentRouter.post(
   '/admin/cashfree/diagnostic-create-order',
   requireAdmin,
   asyncHandler(async (req, res) => {
     const authUser = (req as AuthenticatedRequest).authUser!;
-    const result = await runCashfreeProductionDiagnostic(authUser.id);
+    const result = await runCashfreeProductionDiagnostic(authUser.id, extractRequestOrigin(req));
     res.json(result);
   }),
 );

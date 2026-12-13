@@ -152,18 +152,25 @@ export function CashfreeCheckoutCard({
 
         const preloadedSdk = sdkPromise && jsModeHint === created.jsMode ? await sdkPromise : null;
         const cashfree = preloadedSdk || (await load({ mode: created.jsMode }));
+        const isEmbeddedIframe = (() => {
+          try {
+            return window.self !== window.top;
+          } catch {
+            return true;
+          }
+        })();
         const checkoutResult = await cashfree.checkout({
           paymentSessionId: created.order.paymentSessionId,
-          redirectTarget: '_modal',
+          redirectTarget: isEmbeddedIframe ? '_modal' : '_self',
         });
 
         if (checkoutResult?.error?.message) {
           setStatusMessage(checkoutResult.error.message);
         }
 
-        // If Cashfree is redirecting the browser to an external 3DS/UPI page,
-        // verification will run automatically upon return via ?cf_order_id=...
-        if (checkoutResult?.redirect) {
+        // If Cashfree is redirecting the browser to Hosted Checkout / 3DS / UPI,
+        // verification runs automatically upon return to /payment/:orderId?cf_order_id=...
+        if (checkoutResult?.redirect || !isEmbeddedIframe) {
           return;
         }
 

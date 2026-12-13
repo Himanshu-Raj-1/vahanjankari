@@ -1,5 +1,41 @@
 import 'dotenv/config';
 
+export interface CashfreeCredentialHygiene {
+  clientIdPresent: boolean;
+  clientIdLength: number;
+  clientIdSanitizedChanged: boolean;
+  clientIdHadQuotes: boolean;
+  clientIdHadWhitespaceOrControl: boolean;
+  clientIdFormat:
+    | 'MISSING'
+    | 'TEST_SANDBOX_PREFIX'
+    | 'CFSK_SECRET_SWAPPED'
+    | 'PRODUCTION_PG_ID'
+    | 'OTHER';
+  clientSecretPresent: boolean;
+  clientSecretLength: number;
+  clientSecretSanitizedChanged: boolean;
+  clientSecretHadQuotes: boolean;
+  clientSecretHadWhitespaceOrControl: boolean;
+  clientSecretFormat:
+    | 'MISSING'
+    | 'CFSK_MA_PROD'
+    | 'CFSK_MA_TEST_SANDBOX'
+    | 'HEX_40'
+    | 'NUMERIC_ID_SWAPPED'
+    | 'OTHER';
+  environmentEnvValue: string;
+  environmentMatchesProduction: boolean;
+  apiVersionEnvValue: string;
+  suspectedIssue:
+    | 'NONE'
+    | 'MISSING_CREDENTIALS'
+    | 'SANDBOX_CREDENTIALS_IN_PRODUCTION'
+    | 'CREDENTIALS_APPEAR_SWAPPED'
+    | 'ENVIRONMENT_NOT_PRODUCTION';
+  notes: string[];
+}
+
 export interface BackendEnvConfig {
   nodeEnv: 'development' | 'production' | 'test';
   port: number;
@@ -23,11 +59,13 @@ export interface BackendEnvConfig {
     clientId: string;
     clientSecret: string;
     environment: 'PRODUCTION';
+    environmentEnvValue: string;
     apiBaseUrl: string;
     apiVersion: string;
     webhookSecret: string;
     configured: boolean;
     missingVariables: string[];
+    hygiene: CashfreeCredentialHygiene;
   };
   way2api: {
     apiKey: string;
@@ -51,8 +89,167 @@ const CASHFREE_PROD_BASE = 'https://api.cashfree.com/pg';
 const DEFAULT_CASHFREE_API_VERSION = '2025-01-01';
 const DEFAULT_WAY2API_BASE = 'https://app.way2api.com/api/v1';
 
+const INVISIBLE_OR_CONTROL_RE = /[\u0000-\u001F\u007F\u00A0\u200B-\u200F\u2028\u2029\uFEFF]/g;
+
+/**
+ * Reads an env variable and strips accidental outer matching quotes ("..." or '...'),
+ * BOM/zero-width/control characters, and leading/trailing whitespace.
+ */
 function readEnv(key: string): string {
-  return (process.env[key] || '').trim();
+  const raw = process.env[key];
+  if (!raw) return '';
+  let val = raw.replace(INVISIBLE_OR_CONTROL_RE, '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+    (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+/**
+ * Sanitizes an API credential/token by removing wrapping quotes, invisible/control characters,
+ * and ALL whitespace (spaces, tabs, CR, LF) that can corrupt copied dashboard secrets.
+ */
+export function sanitizeCredentialValue(raw: string | undefined): {
+  sanitized: string;
+  hadQuotes: boolean;
+  hadWhitespaceOrControl: boolean;
+  changed: boolean;
+} {
+  const input = raw ?? '';
+  if (!input) {
+    return { sanitized: '', hadQuotes: false, hadWhitespaceOrControl: false, changed: false };
+  }
+
+  const trimmed = input.trim();
+  const hadQuotes =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"));
+  const hadWhitespaceOrControl =
+    /\s/.test(input) || INVISIBLE_OR_CONTROL_RE.test(input);
+  // Reset lastIndex after global regex test
+  INVISIBLE_OR_CONTROL_RE.lastIndex = 0;
+
+  let clean = input.replace(INVISIBLE_OR_CONTROL_RE, '').trim();
+  while (
+    (clean.startsWith('"') && clean.endsWith('"') && clean.length >= 2) ||
+    (clean.startsWith("'") && clean.endsWith("'") && clean.length >= 2)
+  ) {
+    clean = clean.slice(1, -1).trim();
+  }
+  clean = clean.replace(/\s+/g, '');
+
+  return {
+    sanitized: clean,
+    hadQuotes,
+    hadWhitespaceOrControl,
+    changed: clean !== input,
+  };
+}
+
+function classifyClientId(val: string): CashfreeCredentialHygiene['clientIdFormat'] {
+  if (!val) return 'MISSING';
+  if (/^TEST/i.test(val)) return 'TEST_SANDBOX_PREFIX';
+  if (/^cfsk_/i.test(val)) return 'CFSK_SECRET_SWAPPED';
+  if (/^[0-9A-Za-z_-]{8,64}$/.test(val)) return 'PRODUCTION_PG_ID';
+  return 'OTHER';
+}
+
+function classifyClientSecret(val: string): CashfreeCredentialHygiene['clientSecretFormat'] {
+  if (!val) return 'MISSING';
+  if (/^cfsk_ma_prod_/i.test(val)) return 'CFSK_MA_PROD';
+  if (/^cfsk_ma_test_/i.test(val)) return 'CFSK_MA_TEST_SANDBOX';
+  if (/^[a-f0-9]{40}$/i.test(val)) return 'HEX_40';
+  if (/^\d{8,24}$/.test(val)) return 'NUMERIC_ID_SWAPPED';
+  return 'OTHER';
+}
+
+function buildCashfreeHygiene(): {
+  clientId: string;
+  clientSecret: string;
+  environmentEnvValue: string;
+  apiVersion: string;
+  webhookSecret: string;
+  hygiene: CashfreeCredentialHygiene;
+} {
+  const idInfo = sanitizeCredentialValue(process.env.CASHFREE_CLIENT_ID);
+  const secretInfo = sanitizeCredentialValue(process.env.CASHFREE_CLIENT_SECRET);
+  const webhookInfo = sanitizeCredentialValue(process.env.CASHFREE_WEBHOOK_SECRET);
+  const environmentEnvValue = (readEnv('CASHFREE_ENVIRONMENT') || 'PRODUCTION').toUpperCase();
+  const apiVersion = readEnv('CASHFREE_API_VERSION') || DEFAULT_CASHFREE_API_VERSION;
+
+  const clientIdFormat = classifyClientId(idInfo.sanitized);
+  const clientSecretFormat = classifyClientSecret(secretInfo.sanitized);
+  const environmentMatchesProduction = environmentEnvValue === 'PRODUCTION';
+
+  const notes: string[] = [];
+  let suspectedIssue: CashfreeCredentialHygiene['suspectedIssue'] = 'NONE';
+
+  if (!idInfo.sanitized || !secretInfo.sanitized) {
+    suspectedIssue = 'MISSING_CREDENTIALS';
+    notes.push('CASHFREE_CLIENT_ID or CASHFREE_CLIENT_SECRET is empty.');
+  } else if (
+    clientIdFormat === 'TEST_SANDBOX_PREFIX' ||
+    clientSecretFormat === 'CFSK_MA_TEST_SANDBOX'
+  ) {
+    suspectedIssue = 'SANDBOX_CREDENTIALS_IN_PRODUCTION';
+    notes.push(
+      'Detected Sandbox key prefix (TEST* or cfsk_ma_test_*) while targeting Production https://api.cashfree.com/pg.',
+    );
+  } else if (
+    clientIdFormat === 'CFSK_SECRET_SWAPPED' ||
+    clientSecretFormat === 'NUMERIC_ID_SWAPPED'
+  ) {
+    suspectedIssue = 'CREDENTIALS_APPEAR_SWAPPED';
+    notes.push(
+      'CASHFREE_CLIENT_ID and CASHFREE_CLIENT_SECRET appear to be swapped (secret prefix found in Client ID or numeric Client ID found in Client Secret).',
+    );
+  } else if (!environmentMatchesProduction) {
+    suspectedIssue = 'ENVIRONMENT_NOT_PRODUCTION';
+    notes.push(
+      `CASHFREE_ENVIRONMENT is set to "${environmentEnvValue}" instead of "PRODUCTION". Production API host is still enforced.`,
+    );
+  }
+
+  if (idInfo.hadQuotes || secretInfo.hadQuotes) {
+    notes.push(
+      'Wrapping quotes were detected on Cashfree env variables and automatically stripped before signing requests.',
+    );
+  }
+  if (idInfo.hadWhitespaceOrControl || secretInfo.hadWhitespaceOrControl) {
+    notes.push(
+      'Whitespace or hidden control characters were detected on Cashfree env variables and automatically stripped.',
+    );
+  }
+
+  return {
+    clientId: idInfo.sanitized,
+    clientSecret: secretInfo.sanitized,
+    environmentEnvValue,
+    apiVersion,
+    webhookSecret: webhookInfo.sanitized || secretInfo.sanitized,
+    hygiene: {
+      clientIdPresent: Boolean(idInfo.sanitized),
+      clientIdLength: idInfo.sanitized.length,
+      clientIdSanitizedChanged: idInfo.changed,
+      clientIdHadQuotes: idInfo.hadQuotes,
+      clientIdHadWhitespaceOrControl: idInfo.hadWhitespaceOrControl,
+      clientIdFormat,
+      clientSecretPresent: Boolean(secretInfo.sanitized),
+      clientSecretLength: secretInfo.sanitized.length,
+      clientSecretSanitizedChanged: secretInfo.changed,
+      clientSecretHadQuotes: secretInfo.hadQuotes,
+      clientSecretHadWhitespaceOrControl: secretInfo.hadWhitespaceOrControl,
+      clientSecretFormat,
+      environmentEnvValue,
+      environmentMatchesProduction,
+      apiVersionEnvValue: apiVersion,
+      suspectedIssue,
+      notes,
+    },
+  };
 }
 
 function normalizeBaseUrl(raw: string, fallback: string): string {
@@ -96,14 +293,11 @@ export function getEnvConfig(): BackendEnvConfig {
   // PostgreSQL direct connection string (Supabase Session/Transaction Pooler)
   const databaseUrl = readEnv('SUPABASE_DB_URL') || readEnv('DATABASE_URL');
 
-  // Cashfree Production ONLY
-  const cashfreeClientId = readEnv('CASHFREE_CLIENT_ID');
-  const cashfreeClientSecret = readEnv('CASHFREE_CLIENT_SECRET');
-  const cashfreeApiVersion = readEnv('CASHFREE_API_VERSION') || DEFAULT_CASHFREE_API_VERSION;
-  const cashfreeWebhookSecret = readEnv('CASHFREE_WEBHOOK_SECRET') || cashfreeClientSecret;
+  // Cashfree Production ONLY (strict credential sanitization + zero-secret hygiene audit)
+  const cf = buildCashfreeHygiene();
   const cashfreeMissing: string[] = [];
-  if (!cashfreeClientId) cashfreeMissing.push('CASHFREE_CLIENT_ID');
-  if (!cashfreeClientSecret) cashfreeMissing.push('CASHFREE_CLIENT_SECRET');
+  if (!cf.clientId) cashfreeMissing.push('CASHFREE_CLIENT_ID');
+  if (!cf.clientSecret) cashfreeMissing.push('CASHFREE_CLIENT_SECRET');
 
   // Way2API RC & DL
   const way2ApiKey = readEnv('WAY2API_API_KEY') || readEnv('WAY2API_KEY');
@@ -133,14 +327,16 @@ export function getEnvConfig(): BackendEnvConfig {
       configured: Boolean(databaseUrl),
     },
     cashfree: {
-      clientId: cashfreeClientId,
-      clientSecret: cashfreeClientSecret,
+      clientId: cf.clientId,
+      clientSecret: cf.clientSecret,
       environment: 'PRODUCTION',
+      environmentEnvValue: cf.environmentEnvValue,
       apiBaseUrl: CASHFREE_PROD_BASE,
-      apiVersion: cashfreeApiVersion,
-      webhookSecret: cashfreeWebhookSecret,
-      configured: Boolean(cashfreeClientId && cashfreeClientSecret),
+      apiVersion: cf.apiVersion,
+      webhookSecret: cf.webhookSecret,
+      configured: Boolean(cf.clientId && cf.clientSecret),
       missingVariables: cashfreeMissing,
+      hygiene: cf.hygiene,
     },
     way2api: {
       apiKey: way2ApiKey,

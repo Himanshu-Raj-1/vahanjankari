@@ -153,6 +153,17 @@ function extractMethodLabel(payment: CashfreeGatewayPayment): string {
   return 'CASHFREE_PG';
 }
 
+function resolvePublicHttpsOrigin(requestOrigin: string | undefined, fallback: string): string {
+  const candidate = (requestOrigin || '').trim().replace(/\/+$/, '');
+  if (candidate.startsWith('https://')) {
+    return candidate;
+  }
+  if (fallback.startsWith('https://')) {
+    return fallback;
+  }
+  return candidate || fallback;
+}
+
 export async function createOrReuseCashfreeOrder(params: {
   userId: string;
   userEmail: string;
@@ -162,6 +173,7 @@ export async function createOrReuseCashfreeOrder(params: {
   purpose: CashfreePurpose;
   description?: string;
   forceNewAttempt?: boolean;
+  requestOrigin?: string;
 }) {
   const db = requireDb();
   const cfg = getEnvConfig();
@@ -212,10 +224,13 @@ export async function createOrReuseCashfreeOrder(params: {
   const customerEmail = params.userEmail || `${customerId}@vahanjankari.in`;
   const customerPhone = sanitizePhone(params.userPhone || '');
 
+  const publicOrigin = resolvePublicHttpsOrigin(params.requestOrigin, cfg.frontendUrl);
+  const webhookOrigin = resolvePublicHttpsOrigin(params.requestOrigin, cfg.appUrl);
+
   const returnPath =
     params.purpose === 'partner_registration'
       ? `/partner/status?order_id=${encodeURIComponent(params.vahanOrderId)}&cf_order_id=${encodeURIComponent(cashfreeOrderId)}`
-      : `/payment-order?orderId=${encodeURIComponent(params.vahanOrderId)}&cf_order_id=${encodeURIComponent(cashfreeOrderId)}`;
+      : `/payment/${encodeURIComponent(params.vahanOrderId)}?cf_order_id=${encodeURIComponent(cashfreeOrderId)}`;
 
   const remoteOrder = await createCashfreeOrderRemote({
     order_id: cashfreeOrderId,
@@ -228,9 +243,9 @@ export async function createOrReuseCashfreeOrder(params: {
       customer_name: (params.userName || 'VahanJankari Customer').slice(0, 80),
     },
     order_meta: {
-      return_url: `${cfg.frontendUrl}${returnPath}`,
-      ...(cfg.appUrl.startsWith('https://')
-        ? { notify_url: `${cfg.appUrl}/api/webhooks/cashfree` }
+      return_url: `${publicOrigin}${returnPath}`,
+      ...(webhookOrigin.startsWith('https://')
+        ? { notify_url: `${webhookOrigin}/api/webhooks/cashfree` }
         : {}),
     },
     order_note: (params.description || `VahanJankari ${params.purpose}`).slice(0, 180),
@@ -620,12 +635,43 @@ export async function processCashfreeWebhook(params: {
   }
 
   try {
-    await verifyCashfreeOrderOnServer({
+    const verification = await verifyCashfreeOrderOnServer({
       cashfreeOrderId,
       actorUid: 'cashfree-webhook',
       actorEmail: 'webhook@cashfree.com',
       actorRole: 'webhook',
     });
+
+    // Automatically unlock RC/DL report in background when webhook confirms PAID
+    if (
+      verification.verified &&
+      (verification.order.paymentPurpose === 'rc_report' ||
+        verification.order.paymentPurpose === 'dl_report')
+    ) {
+      try {
+        const [portalOrder] = await db
+          .select()
+          .from(orders)
+          .where(eq(orders.orderId, verification.order.vahanOrderId))
+          .limit(1);
+        if (portalOrder && (portalOrder.serviceType === 'vehicle' || portalOrder.serviceType === 'dl')) {
+          await unlockVerifiedReport({
+            vahanOrderId: portalOrder.orderId,
+            userId: portalOrder.userId,
+            isAdmin: true,
+            serviceType: portalOrder.serviceType,
+            queryNumber: portalOrder.queryNumber,
+            dob: portalOrder.dob || '',
+          });
+        }
+      } catch (unlockErr) {
+        logger.warn('Webhook auto-unlock deferred (customer return page will retry)', {
+          vahanOrderId: verification.order.vahanOrderId,
+          message: unlockErr instanceof Error ? unlockErr.message : String(unlockErr),
+        });
+      }
+    }
+
     await db
       .update(webhookEvents)
       .set({ processingStatus: 'PROCESSED', processingNote: 'Verified against Cashfree PG API', processedAt: new Date() })

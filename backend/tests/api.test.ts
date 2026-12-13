@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import request from 'supertest';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app.js';
+import { getEnvConfig, sanitizeCredentialValue } from '../src/config/env.js';
 import {
   createCashfreeOrderRemote,
   setCashfreeFetchForTesting,
@@ -425,5 +426,183 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     } finally {
       fs.rmSync(tmpDist, { recursive: true, force: true });
     }
+  });
+
+  it('sanitizes quoted/whitespace-corrupted Cashfree credentials and detects sandbox or swapped keys without leaking secrets', async () => {
+    // 1. Quotes + newlines + zero-width BOM stripped cleanly
+    const quoted = sanitizeCredentialValue(' "\uFEFF1234567890abcdef \r\n" ');
+    expect(quoted.sanitized).toBe('1234567890abcdef');
+    expect(quoted.hadQuotes).toBe(true);
+    expect(quoted.hadWhitespaceOrControl).toBe(true);
+    expect(quoted.changed).toBe(true);
+
+    // 2. Quoted env vars produce clean Production headers on real request
+    process.env.CASHFREE_CLIENT_ID = '"1234567890123456"\n';
+    process.env.CASHFREE_CLIENT_SECRET = "'cfsk_ma_prod_secretvalue1234567890' ";
+    process.env.CASHFREE_API_VERSION = '"2025-01-01"';
+
+    const cleanCfg = getEnvConfig();
+    expect(cleanCfg.cashfree.clientId).toBe('1234567890123456');
+    expect(cleanCfg.cashfree.clientSecret).toBe('cfsk_ma_prod_secretvalue1234567890');
+    expect(cleanCfg.cashfree.apiVersion).toBe('2025-01-01');
+    expect(cleanCfg.cashfree.hygiene.suspectedIssue).toBe('NONE');
+    expect(cleanCfg.cashfree.hygiene.clientIdHadQuotes).toBe(true);
+    expect(cleanCfg.cashfree.hygiene.clientSecretHadQuotes).toBe(true);
+    expect(cleanCfg.cashfree.hygiene.clientIdFormat).toBe('PRODUCTION_PG_ID');
+    expect(cleanCfg.cashfree.hygiene.clientSecretFormat).toBe('CFSK_MA_PROD');
+
+    // 3. Sandbox prefix detection
+    process.env.CASHFREE_CLIENT_ID = 'TEST101234567890';
+    process.env.CASHFREE_CLIENT_SECRET = 'cfsk_ma_test_9999999999999999';
+    expect(getEnvConfig().cashfree.hygiene.suspectedIssue).toBe('SANDBOX_CREDENTIALS_IN_PRODUCTION');
+
+    // 4. Swapped client ID / secret detection
+    process.env.CASHFREE_CLIENT_ID = 'cfsk_ma_prod_accidentally_in_id';
+    process.env.CASHFREE_CLIENT_SECRET = '12345678901234';
+    expect(getEnvConfig().cashfree.hygiene.suspectedIssue).toBe('CREDENTIALS_APPEAR_SWAPPED');
+  });
+
+  it('runs admin-only Cashfree Production auth probe and two-step diagnostic without exposing credentials', async () => {
+    const app = createApp();
+    process.env.CASHFREE_CLIENT_ID = '1122334455667788';
+    process.env.CASHFREE_CLIENT_SECRET = 'cfsk_ma_prod_super_secret_do_not_leak_999';
+
+    // Unauthenticated -> 401
+    const unauth = await request(app).get('/api/admin/cashfree/auth-diagnostic');
+    expect(unauth.status).toBe(401);
+
+    setAuthTokenVerifierForTesting(async (token) => {
+      if (token === 'user-token') {
+        return {
+          id: '00000000-0000-4000-8000-000000000001',
+          uid: '00000000-0000-4000-8000-000000000001',
+          email: 'customer@example.com',
+          emailVerified: true,
+          phoneNumber: '9876543210',
+          displayName: 'Customer',
+          isAdmin: false,
+          role: 'user',
+        };
+      }
+      if (token === 'admin-token') {
+        return {
+          id: '00000000-0000-4000-8000-000000000002',
+          uid: '00000000-0000-4000-8000-000000000002',
+          email: 'admin@example.com',
+          emailVerified: true,
+          phoneNumber: '9999999999',
+          displayName: 'Portal Admin',
+          isAdmin: true,
+          role: 'admin',
+        };
+      }
+      return null;
+    });
+
+    // Non-admin -> 403
+    const forbidden = await request(app)
+      .get('/api/admin/cashfree/auth-diagnostic')
+      .set('Authorization', 'Bearer user-token');
+    expect(forbidden.status).toBe(403);
+
+    // Case 1: Cashfree returns 401 authentication_error -> captures x-request-id + body, never leaks secret
+    let fetchCalls = 0;
+    setCashfreeFetchForTesting(async (input, init) => {
+      fetchCalls += 1;
+      expect(String(input)).toBe('https://api.cashfree.com/pg/orders/VJ_AUTH_PROBE_NONEXISTENT');
+      expect(init?.method).toBe('GET');
+      return new Response(
+        JSON.stringify({
+          message: 'authentication Failed',
+          code: 'request_failed',
+          type: 'authentication_error',
+        }),
+        {
+          status: 401,
+          headers: {
+            'Content-Type': 'application/json',
+            'x-request-id': 'cf-req-401-trace-xyz',
+          },
+        },
+      );
+    });
+
+    const probe401 = await request(app)
+      .get('/api/admin/cashfree/auth-diagnostic')
+      .set('Authorization', 'Bearer admin-token');
+    expect(probe401.status).toBe(200);
+    expect(probe401.body.authProbe.httpStatus).toBe(401);
+    expect(probe401.body.authProbe.authenticated).toBe(false);
+    expect(probe401.body.authProbe.classification).toBe('AUTHENTICATION_FAILED');
+    expect(probe401.body.authProbe.cashfreeRequestId).toBe('cf-req-401-trace-xyz');
+    expect(probe401.body.authProbe.responseBody.type).toBe('authentication_error');
+    expect(JSON.stringify(probe401.body)).not.toContain('cfsk_ma_prod_super_secret');
+    expect(JSON.stringify(probe401.body)).not.toContain('1122334455667788');
+
+    // Step B short-circuits when Step A fails with 401 (only 1 GET call, no POST /orders)
+    fetchCalls = 0;
+    const diag401 = await request(app)
+      .post('/api/admin/cashfree/diagnostic-create-order')
+      .set('Authorization', 'Bearer admin-token')
+      .send({});
+    expect(diag401.status).toBe(200);
+    expect(fetchCalls).toBe(1);
+    expect(diag401.body.result).toBe('AUTHENTICATION_FAILED');
+    expect(diag401.body.authenticated).toBe(false);
+    expect(diag401.body.cashfreeRequestId).toBe('cf-req-401-trace-xyz');
+
+    // Case 2: Step A returns 404 (auth verified) -> Step B creates ₹1 order and verifies payment_session_id
+    const methodsCalled: string[] = [];
+    setCashfreeFetchForTesting(async (input, init) => {
+      const method = String(init?.method || 'GET');
+      methodsCalled.push(`${method} ${String(input)}`);
+      if (method === 'GET') {
+        return new Response(
+          JSON.stringify({
+            message: 'Order does not exist',
+            code: 'order_not_found',
+            type: 'invalid_request_error',
+          }),
+          {
+            status: 404,
+            headers: { 'Content-Type': 'application/json', 'x-request-id': 'cf-req-probe-404' },
+          },
+        );
+      }
+      const parsedBody = JSON.parse(String(init?.body || '{}')) as { order_amount: number; order_currency: string };
+      expect(parsedBody.order_amount).toBe(1);
+      expect(parsedBody.order_currency).toBe('INR');
+      return new Response(
+        JSON.stringify({
+          cf_order_id: '777888999',
+          order_id: 'VJDIAG_TEST',
+          order_status: 'ACTIVE',
+          order_amount: 1,
+          order_currency: 'INR',
+          payment_session_id: 'session_live_prod_secret_token',
+        }),
+        {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', 'x-request-id': 'cf-req-post-200' },
+        },
+      );
+    });
+
+    const diagSuccess = await request(app)
+      .post('/api/admin/cashfree/diagnostic-create-order')
+      .set('Authorization', 'Bearer admin-token')
+      .send({});
+    expect(diagSuccess.status).toBe(200);
+    expect(methodsCalled).toEqual([
+      'GET https://api.cashfree.com/pg/orders/VJ_AUTH_PROBE_NONEXISTENT',
+      'POST https://api.cashfree.com/pg/orders',
+    ]);
+    expect(diagSuccess.body.result).toBe('AUTHENTICATION_SUCCESS');
+    expect(diagSuccess.body.authenticated).toBe(true);
+    expect(diagSuccess.body.hasPaymentSessionId).toBe(true);
+    expect(diagSuccess.body.cashfreeRequestId).toBe('cf-req-post-200');
+    // Payment session token itself is NOT echoed in diagnostic payload; only boolean flag is returned
+    expect(JSON.stringify(diagSuccess.body)).not.toContain('session_live_prod_secret_token');
+    expect(JSON.stringify(diagSuccess.body)).not.toContain('cfsk_ma_prod_super_secret');
   });
 });
