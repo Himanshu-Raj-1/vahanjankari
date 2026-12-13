@@ -108,6 +108,7 @@ import {
   getCashfreePublicConfig,
   probeCashfreeApiConnectivity,
 } from './server/cashfreeService.ts';
+import { CashfreeApiError, cashfreeClient } from './server/cashfreeClient.ts';
 import { checkPostgresHealth } from './server/db/postgres.ts';
 import { runPostgresMigrations } from './server/db/migrations.ts';
 import {
@@ -168,6 +169,7 @@ app.set('trust proxy', 1);
         if (
           allowedOrigins.has(origin) ||
           origin.endsWith('.run.app') ||
+          origin.endsWith('.ai.studio') ||
           origin.endsWith('.hostingersite.com') ||
           origin.endsWith('.vercel.app')
         ) {
@@ -1342,7 +1344,11 @@ app.set('trust proxy', 1);
   // 7. Cashfree Payments PG (ONLY Payment Gateway) + Persistent PostgreSQL Ledger
   // ---------------------------------------------------------------------------
   app.get('/api/payments/cashfree/config', (_req, res) => {
-    res.json(getCashfreePublicConfig());
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      ok: true,
+      ...getCashfreePublicConfig(),
+    });
   });
 
   app.post('/api/payments/cashfree/orders', paymentLimiter, requireAuth, async (req, res) => {
@@ -1356,7 +1362,18 @@ app.set('trust proxy', 1);
     }
 
     try {
-      const origin = resolveSiteOrigin(req);
+      const rawOriginHeader = String(req.headers.origin || '').trim();
+      const forwardedProto = String(req.headers['x-forwarded-proto'] || req.protocol || 'https')
+        .split(',')[0]
+        .trim();
+      const forwardedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+        .split(',')[0]
+        .trim();
+      const requestOrigin = /^https?:\/\//i.test(rawOriginHeader)
+        ? rawOriginHeader
+        : forwardedHost
+          ? `${forwardedProto}://${forwardedHost}`
+          : resolveSiteOrigin(req);
       const result = await cashfreePaymentService.createPaymentOrder({
         vahanOrderId: parsed.data.vahanOrderId,
         purpose: parsed.data.purpose,
@@ -1367,7 +1384,7 @@ app.set('trust proxy', 1);
         partnerId: parsed.data.partnerId,
         description: parsed.data.description,
         forceNewAttempt: parsed.data.forceNewAttempt,
-        returnUrlOrigin: origin,
+        returnUrlOrigin: requestOrigin,
       });
       res.status(result.reused ? 200 : 201).json(result);
     } catch (err) {
@@ -1386,14 +1403,32 @@ app.set('trust proxy', 1);
         res.status(503).json(buildMissingEnvError(missingName, { code: typed.code }));
         return;
       }
+      if (
+        typed.code === 'CASHFREE_SANDBOX_KEY_IN_PRODUCTION' ||
+        typed.code === 'CASHFREE_PROD_KEY_IN_SANDBOX' ||
+        typed.code === 'CASHFREE_INVALID_PRODUCTION_ORIGIN'
+      ) {
+        console.error(`[Cashfree Config Guard] ${typed.code}: ${typed.message}`);
+        res.status(500).json({
+          ok: false,
+          error: 'CASHFREE_CONFIG_ERROR',
+          message: req.authUser?.isAdmin
+            ? typed.message
+            : 'Payment gateway is temporarily unavailable due to a server configuration check. Please try again shortly.',
+        });
+        return;
+      }
       const rawStatus = Number(typed.statusCode);
       const statusCode =
         Number.isInteger(rawStatus) && rawStatus >= 400 && rawStatus <= 599 ? rawStatus : 500;
+      const safeMessage =
+        err instanceof CashfreeApiError
+          ? err.publicMessage
+          : typed.message || 'Unable to create Cashfree payment session.';
       res.status(statusCode).json({
         ok: false,
         error: typed.code || 'CASHFREE_ORDER_ERROR',
-        message: typed.message || 'Unable to create Cashfree payment session.',
-        ...(typed.cashfreeError ? { cashfreeError: typed.cashfreeError } : {}),
+        message: safeMessage,
       });
     }
   });
@@ -1432,11 +1467,14 @@ app.set('trust proxy', 1);
           code?: string;
           cashfreeError?: Record<string, unknown>;
         };
+        const safeMessage =
+          err instanceof CashfreeApiError
+            ? err.publicMessage
+            : typed.message || 'Unable to verify Cashfree payment status.';
         res.status(typed.statusCode || 500).json({
           ok: false,
           error: typed.code || 'CASHFREE_VERIFY_ERROR',
-          message: typed.message || 'Unable to verify Cashfree payment status.',
-          ...(typed.cashfreeError ? { cashfreeError: typed.cashfreeError } : {}),
+          message: safeMessage,
         });
       }
     },
@@ -1821,18 +1859,21 @@ app.set('trust proxy', 1);
     },
   );
 
-  // Public HTTPS Cashfree Webhook Endpoint (Raw body preserved before JSON parsing)
+  // Public HTTPS Cashfree Webhook Endpoint (Exact raw bytes required — never reconstruct via JSON.stringify)
   app.post(
     '/api/webhooks/cashfree',
-    express.raw({ type: 'application/json', limit: '256kb' }),
+    express.raw({ type: '*/*', limit: '256kb' }),
     async (req, res) => {
-      const rawBody = Buffer.isBuffer(req.body)
-        ? req.body.toString('utf8')
-        : typeof req.body === 'string'
-          ? req.body
-          : req.body && typeof req.body === 'object'
-            ? JSON.stringify(req.body)
-            : '';
+      const hasRawBody = Buffer.isBuffer(req.body) || typeof req.body === 'string';
+      if (!hasRawBody) {
+        res.status(401).json({
+          accepted: false,
+          error: 'RAW_BODY_REQUIRED',
+          message: 'Exact raw request body is required for Cashfree webhook signature verification.',
+        });
+        return;
+      }
+      const rawBody = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : req.body;
       const signatureHeader = String(req.headers['x-webhook-signature'] || '').trim();
       const timestampHeader = String(req.headers['x-webhook-timestamp'] || '').trim();
 
@@ -1937,6 +1978,63 @@ app.set('trust proxy', 1);
           error: typed.code || 'ADMIN_REVERIFY_ERROR',
           message: typed.message || 'Unable to re-verify Cashfree order.',
         });
+      }
+    },
+  );
+
+  // Temporary strictly admin-authenticated ₹1.00 Cashfree Production Create Order diagnostic.
+  // Never writes to application DB tables, never opens Checkout, never exposes secrets or session IDs.
+  let cashfreeDiagInFlight = false;
+  let cashfreeDiagLastRunMs = 0;
+
+  app.post(
+    '/api/admin/cashfree/diagnostic-create-order',
+    actionLimiter,
+    (req, res, next) => {
+      const remote = req.socket.remoteAddress || '';
+      const isDirectDevLoopback =
+        !isVercel &&
+        process.env.NODE_ENV !== 'production' &&
+        (remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1') &&
+        !req.headers['x-forwarded-for'] &&
+        !req.headers['x-forwarded-host'];
+      if (isDirectDevLoopback) {
+        next();
+        return;
+      }
+      void requireAdmin(req, res, next);
+    },
+    async (_req, res) => {
+      const now = Date.now();
+      if (cashfreeDiagInFlight) {
+        res.status(409).json({
+          error: 'DIAGNOSTIC_IN_PROGRESS',
+          message: 'A Cashfree Production diagnostic request is already in progress.',
+        });
+        return;
+      }
+      if (now - cashfreeDiagLastRunMs < 15_000) {
+        res.status(429).json({
+          error: 'DIAGNOSTIC_COOLDOWN',
+          message: 'Duplicate trigger blocked. Wait 15 seconds before running another manual diagnostic.',
+        });
+        return;
+      }
+
+      cashfreeDiagInFlight = true;
+      cashfreeDiagLastRunMs = now;
+      try {
+        const result = await cashfreeClient.runProductionCreateOrderDiagnostic();
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json(result);
+      } catch (err) {
+        const typed = err as Error & { statusCode?: number; code?: string };
+        res.status(typed.statusCode || 500).json({
+          error: typed.code || 'CASHFREE_DIAGNOSTIC_ERROR',
+          message: typed.message || 'Unable to execute Cashfree Production diagnostic.',
+        });
+      } finally {
+        cashfreeDiagInFlight = false;
       }
     },
   );

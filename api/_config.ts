@@ -9,9 +9,45 @@
 
 export type CashfreeEnvMode = 'PRODUCTION' | 'SANDBOX';
 
-export const CASHFREE_DEFAULT_API_VERSION = '2023-08-01';
+export const CASHFREE_DEFAULT_API_VERSION = '2025-01-01';
 export const CASHFREE_PRODUCTION_BASE_URL = 'https://api.cashfree.com/pg';
 export const CASHFREE_SANDBOX_BASE_URL = 'https://sandbox.cashfree.com/pg';
+
+export function resolveCashfreeApiVersion(rawValue?: string): {
+  version: string;
+  valid: boolean;
+  warning?: string;
+} {
+  const candidate = cleanEnv(
+    typeof rawValue === 'string' ? rawValue : process.env.CASHFREE_API_VERSION,
+  );
+  if (!candidate) {
+    return { version: CASHFREE_DEFAULT_API_VERSION, valid: true };
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(candidate)) {
+    return {
+      version: CASHFREE_DEFAULT_API_VERSION,
+      valid: false,
+      warning: `Invalid CASHFREE_API_VERSION "${candidate}" (expected YYYY-MM-DD). Falling back to ${CASHFREE_DEFAULT_API_VERSION}.`,
+    };
+  }
+  const [y, m, d] = candidate.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  if (
+    dt.getUTCFullYear() !== y ||
+    dt.getUTCMonth() !== m - 1 ||
+    dt.getUTCDate() !== d ||
+    y < 2022 ||
+    y > 2035
+  ) {
+    return {
+      version: CASHFREE_DEFAULT_API_VERSION,
+      valid: false,
+      warning: `Out-of-range CASHFREE_API_VERSION "${candidate}". Falling back to ${CASHFREE_DEFAULT_API_VERSION}.`,
+    };
+  }
+  return { version: candidate, valid: true };
+}
 
 const NON_SECRET_DEFAULTS = {
   CASHFREE_ENVIRONMENT: 'PRODUCTION',
@@ -63,15 +99,6 @@ export function readFirstEnv(
   return { value: cleanEnv(fallback), source: 'NONE' };
 }
 
-export function formatCashfreeIdPreview(clientId: string): string {
-  const trimmed = clientId.trim();
-  if (!trimmed) return 'UNSET (len: 0)';
-  if (trimmed.length <= 8) {
-    return `${trimmed.slice(0, 2)}...${trimmed.slice(-2)} (len: ${trimmed.length})`;
-  }
-  return `${trimmed.slice(0, 4)}...${trimmed.slice(-3)} (len: ${trimmed.length})`;
-}
-
 export function classifyCashfreeSecretPrefix(
   clientSecret: string,
 ): 'cfsk_ma_prod_' | 'cfsk_ma_test_' | 'other' | 'UNSET' {
@@ -82,15 +109,9 @@ export function classifyCashfreeSecretPrefix(
   return 'other';
 }
 
-export function formatCashfreeSecretPreview(clientSecret: string): string {
-  const trimmed = clientSecret.trim();
-  const prefix = classifyCashfreeSecretPrefix(trimmed);
-  return `${prefix} (len: ${trimmed.length})`;
-}
-
 export interface CashfreeKeyFormatCheck {
-  idPreview: string;
-  secretPreview: string;
+  idPreview: 'REDACTED' | 'UNSET';
+  secretPreview: 'REDACTED' | 'UNSET';
   secretPrefix: 'cfsk_ma_prod_' | 'cfsk_ma_test_' | 'other' | 'UNSET';
   warnings: string[];
 }
@@ -113,7 +134,7 @@ export function validateCashfreeKeyFormat(params: {
       warnings.push('CASHFREE_CLIENT_ID contains internal whitespace or line breaks.');
     }
     if (id.length < 10) {
-      warnings.push(`CASHFREE_CLIENT_ID length (${id.length}) looks unusually short.`);
+      warnings.push('CASHFREE_CLIENT_ID format looks unusually short.');
     }
     if (/^CF\d+/i.test(id)) {
       warnings.push(
@@ -130,7 +151,7 @@ export function validateCashfreeKeyFormat(params: {
     }
     if (secretPrefix === 'other') {
       warnings.push(
-        'CASHFREE_CLIENT_SECRET does not start with cfsk_ma_prod_ or cfsk_ma_test_ (check that it is a Payment Gateway Client Secret, not a webhook or Payouts key).',
+        'CASHFREE_CLIENT_SECRET does not match standard Cashfree Payment Gateway secret format (verify it is a Payment Gateway Client Secret).',
       );
     }
   }
@@ -138,127 +159,35 @@ export function validateCashfreeKeyFormat(params: {
   const upperRequestedEnv = params.requestedEnvRaw.trim().toUpperCase();
   const idLooksTest = id.toUpperCase().startsWith('TEST');
 
-  if (secretPrefix === 'cfsk_ma_test_' && upperRequestedEnv === 'PRODUCTION') {
+  if (
+    (secretPrefix === 'cfsk_ma_test_' || idLooksTest) &&
+    upperRequestedEnv === 'PRODUCTION'
+  ) {
     warnings.push(
-      'Sandbox secret (cfsk_ma_test_) detected while CASHFREE_ENVIRONMENT is set to PRODUCTION — routed to Sandbox endpoint.',
+      'Sandbox credentials detected while CASHFREE_ENVIRONMENT=PRODUCTION — blocked (silent Sandbox fallback is disabled in Production).',
     );
   }
   if (secretPrefix === 'cfsk_ma_prod_' && upperRequestedEnv === 'SANDBOX') {
     warnings.push(
-      'Production secret (cfsk_ma_prod_) detected while CASHFREE_ENVIRONMENT is set to SANDBOX — routed to Production endpoint.',
+      'Production secret detected while CASHFREE_ENVIRONMENT=SANDBOX — blocked to prevent environment mismatch.',
     );
   }
   if (idLooksTest && secretPrefix === 'cfsk_ma_prod_') {
     warnings.push(
-      'Sandbox Client ID (TEST...) is paired with a Production secret (cfsk_ma_prod_). Both keys must come from the same environment.',
+      'Sandbox Client ID is paired with a Production secret. Both keys must come from the same environment.',
     );
   }
   if (id && !idLooksTest && secretPrefix === 'cfsk_ma_test_') {
     warnings.push(
-      'Non-TEST Client ID is paired with a Sandbox secret (cfsk_ma_test_). Verify both keys are from the same Sandbox pair.',
+      'Non-TEST Client ID is paired with a Sandbox secret. Verify both keys are from the same Sandbox pair.',
     );
   }
 
   return {
-    idPreview: formatCashfreeIdPreview(id),
-    secretPreview: formatCashfreeSecretPreview(secret),
+    idPreview: id ? 'REDACTED' : 'UNSET',
+    secretPreview: secret ? 'REDACTED' : 'UNSET',
     secretPrefix,
     warnings,
-  };
-}
-
-export interface CashfreeCredentialCandidate {
-  clientId: string;
-  clientSecret: string;
-  clientIdSource: 'CASHFREE_CLIENT_ID' | 'CASHFREE_APP_ID' | 'NONE';
-  clientSecretSource: 'CASHFREE_CLIENT_SECRET' | 'CASHFREE_SECRET_KEY' | 'NONE';
-  sourceSummary: string;
-  idPreview: string;
-  secretPreview: string;
-  secretPrefix: 'cfsk_ma_prod_' | 'cfsk_ma_test_' | 'other' | 'UNSET';
-  keyFormatWarnings: string[];
-}
-
-export function getCashfreeCredentialCandidates(
-  resolvedEnvironmentOverride?: CashfreeEnvMode,
-): {
-  candidates: CashfreeCredentialCandidate[];
-  aliasConflict: boolean;
-  aliasConflictDetails: string[];
-  allSecrets: string[];
-} {
-  const primaryId = cleanEnv(process.env.CASHFREE_CLIENT_ID);
-  const fallbackId = cleanEnv(process.env.CASHFREE_APP_ID);
-  const primarySecret = cleanEnv(process.env.CASHFREE_CLIENT_SECRET);
-  const fallbackSecret = cleanEnv(process.env.CASHFREE_SECRET_KEY);
-
-  const aliasConflictDetails: string[] = [];
-  if (primaryId && fallbackId && primaryId !== fallbackId) {
-    aliasConflictDetails.push(
-      'Both CASHFREE_CLIENT_ID and CASHFREE_APP_ID are set with different values.',
-    );
-  }
-  if (primarySecret && fallbackSecret && primarySecret !== fallbackSecret) {
-    aliasConflictDetails.push(
-      'Both CASHFREE_CLIENT_SECRET and CASHFREE_SECRET_KEY are set with different values.',
-    );
-  }
-
-  const idEntries: Array<{ value: string; source: 'CASHFREE_CLIENT_ID' | 'CASHFREE_APP_ID' }> = [];
-  if (primaryId) idEntries.push({ value: primaryId, source: 'CASHFREE_CLIENT_ID' });
-  if (fallbackId && fallbackId !== primaryId) {
-    idEntries.push({ value: fallbackId, source: 'CASHFREE_APP_ID' });
-  }
-
-  const secretEntries: Array<{
-    value: string;
-    source: 'CASHFREE_CLIENT_SECRET' | 'CASHFREE_SECRET_KEY';
-  }> = [];
-  if (primarySecret) secretEntries.push({ value: primarySecret, source: 'CASHFREE_CLIENT_SECRET' });
-  if (fallbackSecret && fallbackSecret !== primarySecret) {
-    secretEntries.push({ value: fallbackSecret, source: 'CASHFREE_SECRET_KEY' });
-  }
-
-  const requestedEnvRaw =
-    cleanEnv(process.env.CASHFREE_ENVIRONMENT) || NON_SECRET_DEFAULTS.CASHFREE_ENVIRONMENT;
-  const candidates: CashfreeCredentialCandidate[] = [];
-
-  for (const idEntry of idEntries) {
-    for (const secEntry of secretEntries) {
-      const isTestPair =
-        idEntry.value.toUpperCase().startsWith('TEST') ||
-        secEntry.value.startsWith('cfsk_ma_test_');
-      const isProdPair = secEntry.value.startsWith('cfsk_ma_prod_');
-      const inferredEnv: CashfreeEnvMode =
-        resolvedEnvironmentOverride ||
-        (!isTestPair && (isProdPair || requestedEnvRaw.toUpperCase() === 'PRODUCTION')
-          ? 'PRODUCTION'
-          : 'SANDBOX');
-      const keyCheck = validateCashfreeKeyFormat({
-        clientId: idEntry.value,
-        clientSecret: secEntry.value,
-        requestedEnvRaw,
-        resolvedEnvironment: inferredEnv,
-      });
-      candidates.push({
-        clientId: idEntry.value,
-        clientSecret: secEntry.value,
-        clientIdSource: idEntry.source,
-        clientSecretSource: secEntry.source,
-        sourceSummary: `${idEntry.source} + ${secEntry.source}`,
-        idPreview: keyCheck.idPreview,
-        secretPreview: keyCheck.secretPreview,
-        secretPrefix: keyCheck.secretPrefix,
-        keyFormatWarnings: keyCheck.warnings,
-      });
-    }
-  }
-
-  return {
-    candidates,
-    aliasConflict: aliasConflictDetails.length > 0,
-    aliasConflictDetails,
-    allSecrets: secretEntries.map((s) => s.value),
   };
 }
 
@@ -277,6 +206,7 @@ export function getCashfreeEnvConfig(): {
   keyFormatWarnings: string[];
   aliasConflict: boolean;
   aliasConflictDetails: string[];
+  productionKeyMismatch: boolean;
   configured: boolean;
 } {
   const primaryId = cleanEnv(process.env.CASHFREE_CLIENT_ID);
@@ -309,23 +239,50 @@ export function getCashfreeEnvConfig(): {
     );
   }
 
-  const requestedEnvRaw =
-    cleanEnv(process.env.CASHFREE_ENVIRONMENT) || NON_SECRET_DEFAULTS.CASHFREE_ENVIRONMENT;
+  const explicitEnvRaw = cleanEnv(process.env.CASHFREE_ENVIRONMENT || process.env.CASHFREE_ENV);
+  const explicitEnvUpper = explicitEnvRaw.toUpperCase();
+  const requestedEnvRaw = explicitEnvRaw || NON_SECRET_DEFAULTS.CASHFREE_ENVIRONMENT;
   const configuredEnv = requestedEnvRaw.toUpperCase();
   const isTestKey =
     clientId.toUpperCase().startsWith('TEST') || clientSecret.startsWith('cfsk_ma_test_');
   const isProdSecret = clientSecret.startsWith('cfsk_ma_prod_');
-  const isProduction = !isTestKey && (isProdSecret || configuredEnv === 'PRODUCTION');
-  const environment: CashfreeEnvMode = isProduction ? 'PRODUCTION' : 'SANDBOX';
-  const baseUrl = isProduction ? CASHFREE_PRODUCTION_BASE_URL : CASHFREE_SANDBOX_BASE_URL;
-  const apiVersion = NON_SECRET_DEFAULTS.CASHFREE_API_VERSION;
+
+  let environment: CashfreeEnvMode;
+  let productionKeyMismatch = false;
+
+  if (
+    explicitEnvUpper === 'PRODUCTION' ||
+    explicitEnvUpper === 'PROD' ||
+    explicitEnvUpper === 'LIVE'
+  ) {
+    // CRITICAL: Never silently fall back to Sandbox when PRODUCTION is explicitly requested.
+    environment = 'PRODUCTION';
+    productionKeyMismatch = Boolean(isTestKey);
+  } else if (explicitEnvUpper === 'SANDBOX' || explicitEnvUpper === 'TEST') {
+    environment = 'SANDBOX';
+    productionKeyMismatch = Boolean(isProdSecret);
+  } else {
+    const isProduction = !isTestKey && (isProdSecret || configuredEnv === 'PRODUCTION');
+    environment = isProduction ? 'PRODUCTION' : 'SANDBOX';
+    productionKeyMismatch = false;
+  }
+
+  const baseUrl =
+    environment === 'PRODUCTION' ? CASHFREE_PRODUCTION_BASE_URL : CASHFREE_SANDBOX_BASE_URL;
+  const resolvedApiVersion = resolveCashfreeApiVersion();
+  const apiVersion = resolvedApiVersion.version;
 
   const keyCheck = validateCashfreeKeyFormat({
     clientId,
     clientSecret,
-    requestedEnvRaw,
+    requestedEnvRaw: environment,
     resolvedEnvironment: environment,
   });
+
+  const warnings = [...keyCheck.warnings];
+  if (resolvedApiVersion.warning) {
+    warnings.push(resolvedApiVersion.warning);
+  }
 
   return {
     clientId,
@@ -339,10 +296,11 @@ export function getCashfreeEnvConfig(): {
     idPreview: keyCheck.idPreview,
     secretPreview: keyCheck.secretPreview,
     secretPrefix: keyCheck.secretPrefix,
-    keyFormatWarnings: keyCheck.warnings,
+    keyFormatWarnings: warnings,
     aliasConflict: aliasConflictDetails.length > 0,
     aliasConflictDetails,
-    configured: Boolean(clientId && clientSecret),
+    productionKeyMismatch,
+    configured: Boolean(clientId && clientSecret) && !productionKeyMismatch,
   };
 }
 
@@ -369,6 +327,13 @@ export function getCashfreePublicConfigPayload(
 
   if (!cf.clientId) missingVariables.push('CASHFREE_CLIENT_ID (or CASHFREE_APP_ID)');
   if (!cf.clientSecret) missingVariables.push('CASHFREE_CLIENT_SECRET (or CASHFREE_SECRET_KEY)');
+  if (cf.productionKeyMismatch) {
+    missingVariables.push(
+      cf.environment === 'PRODUCTION'
+        ? 'CASHFREE_PRODUCTION_CREDENTIALS (Sandbox keys rejected in PRODUCTION)'
+        : 'CASHFREE_SANDBOX_CREDENTIALS (Production keys rejected in SANDBOX)',
+    );
+  }
   if (!databaseConfigured) missingVariables.push('DATABASE_URL');
 
   return {
@@ -461,9 +426,14 @@ export function getGeminiApiKey(): string {
   return cleanEnv(process.env.GEMINI_API_KEY);
 }
 
-export function getAppUrl(): string {
+export function getExplicitAppUrl(): string {
   const explicit = readFirstEnv(['APP_URL', 'SITE_URL', 'PUBLIC_APP_URL']).value;
-  if (explicit) return explicit.replace(/\/+$/, '');
+  return explicit ? explicit.replace(/\/+$/, '') : '';
+}
+
+export function getAppUrl(): string {
+  const explicit = getExplicitAppUrl();
+  if (explicit) return explicit;
   const vercelUrl = cleanEnv(process.env.VERCEL_URL);
   if (vercelUrl) {
     const normalized =

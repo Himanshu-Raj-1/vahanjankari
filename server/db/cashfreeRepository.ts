@@ -251,7 +251,7 @@ export interface CashfreeRepository {
     processingStatus: WebhookProcessingStatus;
     processingNote: string;
     payloadSummary: Record<string, unknown>;
-  }): Promise<{ inserted: boolean; event: CashfreeWebhookEventRecord }>;
+  }): Promise<{ inserted: boolean; reprocessed?: boolean; event: CashfreeWebhookEventRecord }>;
   updateWebhookEventStatus(params: {
     eventKey: string;
     processingStatus: WebhookProcessingStatus;
@@ -864,7 +864,7 @@ export class PostgresCashfreeRepository implements CashfreeRepository {
     processingStatus: WebhookProcessingStatus;
     processingNote: string;
     payloadSummary: Record<string, unknown>;
-  }): Promise<{ inserted: boolean; event: CashfreeWebhookEventRecord }> {
+  }): Promise<{ inserted: boolean; reprocessed?: boolean; event: CashfreeWebhookEventRecord }> {
     await this.ensureReady();
     const insertRes = await pgQuery(
       `
@@ -891,14 +891,46 @@ export class PostgresCashfreeRepository implements CashfreeRepository {
     );
 
     if (insertRes.rows[0]) {
-      return { inserted: true, event: mapWebhookRow(insertRes.rows[0]) };
+      return { inserted: true, reprocessed: false, event: mapWebhookRow(insertRes.rows[0]) };
+    }
+
+    // Atomically reclaim a previously FAILED webhook delivery (or a stale stuck RECEIVED claim > 2 min)
+    // while keeping PROCESSED / MISMATCH_BLOCKED / MAPPING_MISSING / active in-flight deliveries strictly idempotent.
+    if (input.signatureVerified && input.processingStatus === 'RECEIVED') {
+      const reclaimRes = await pgQuery(
+        `
+        UPDATE cashfree_webhook_events
+        SET
+          webhook_timestamp = $2,
+          processing_status = 'RECEIVED',
+          processing_note = $3,
+          payload_summary = $4,
+          received_at = NOW(),
+          processed_at = NULL
+        WHERE event_key = $1
+          AND (
+            processing_status = 'FAILED'
+            OR (processing_status = 'RECEIVED' AND received_at < NOW() - INTERVAL '2 minutes')
+          )
+        RETURNING *
+        `,
+        [
+          input.eventKey,
+          input.webhookTimestamp,
+          `Retry claimed: ${input.processingNote}`,
+          JSON.stringify(input.payloadSummary || {}),
+        ],
+      );
+      if (reclaimRes.rows[0]) {
+        return { inserted: true, reprocessed: true, event: mapWebhookRow(reclaimRes.rows[0]) };
+      }
     }
 
     const existingRes = await pgQuery(
       'SELECT * FROM cashfree_webhook_events WHERE event_key = $1 LIMIT 1',
       [input.eventKey],
     );
-    return { inserted: false, event: mapWebhookRow(existingRes.rows[0]) };
+    return { inserted: false, reprocessed: false, event: mapWebhookRow(existingRes.rows[0]) };
   }
 
   async updateWebhookEventStatus(params: {
@@ -1570,10 +1602,31 @@ export class InMemoryCashfreeRepository implements CashfreeRepository {
     processingStatus: WebhookProcessingStatus;
     processingNote: string;
     payloadSummary: Record<string, unknown>;
-  }): Promise<{ inserted: boolean; event: CashfreeWebhookEventRecord }> {
+  }): Promise<{ inserted: boolean; reprocessed?: boolean; event: CashfreeWebhookEventRecord }> {
     const existing = this.webhooks.get(input.eventKey);
     if (existing) {
-      return { inserted: false, event: { ...existing } };
+      const staleReceived =
+        existing.processingStatus === 'RECEIVED' &&
+        Date.now() - new Date(existing.receivedAtIso).getTime() > 2 * 60 * 1000;
+      if (
+        input.signatureVerified &&
+        input.processingStatus === 'RECEIVED' &&
+        (existing.processingStatus === 'FAILED' || staleReceived)
+      ) {
+        const now = new Date().toISOString();
+        const reclaimed: CashfreeWebhookEventRecord = {
+          ...existing,
+          webhookTimestamp: input.webhookTimestamp,
+          processingStatus: 'RECEIVED',
+          processingNote: `Retry claimed: ${input.processingNote}`,
+          payloadSummary: input.payloadSummary,
+          receivedAtIso: now,
+          processedAtIso: null,
+        };
+        this.webhooks.set(input.eventKey, reclaimed);
+        return { inserted: true, reprocessed: true, event: { ...reclaimed } };
+      }
+      return { inserted: false, reprocessed: false, event: { ...existing } };
     }
     const now = new Date().toISOString();
     const record: CashfreeWebhookEventRecord = {
@@ -1583,7 +1636,7 @@ export class InMemoryCashfreeRepository implements CashfreeRepository {
       processedAtIso: input.processingStatus === 'RECEIVED' ? null : now,
     };
     this.webhooks.set(record.eventKey, record);
-    return { inserted: true, event: { ...record } };
+    return { inserted: true, reprocessed: false, event: { ...record } };
   }
 
   async updateWebhookEventStatus(params: {

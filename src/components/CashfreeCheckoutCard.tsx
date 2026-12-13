@@ -17,7 +17,6 @@ import {
   fetchCashfreeConfig,
   fetchCashfreeOrderStatus,
   verifyCashfreePaymentOrder,
-  type CashfreeErrorDiagnosticsDto,
   type CashfreeOrderDto,
   type CashfreePublicConfigDto,
   type CashfreePurposeDto,
@@ -70,7 +69,6 @@ export function CashfreeCheckoutCard({
   const [verifying, setVerifying] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
   const [error, setError] = useState('');
-  const [errorDiagnostics, setErrorDiagnostics] = useState<CashfreeErrorDiagnosticsDto | null>(null);
 
   const notifiedVerifiedRef = useRef<string>('');
   const autoLaunchAttemptedForRef = useRef<string>('');
@@ -95,7 +93,6 @@ export function CashfreeCheckoutCard({
     async (cashfreeOrderId?: string) => {
       setVerifying(true);
       setError('');
-      setErrorDiagnostics(null);
       try {
         const res = await verifyCashfreePaymentOrder(vahanOrderId, cashfreeOrderId);
         setOrder(res.order);
@@ -109,9 +106,8 @@ export function CashfreeCheckoutCard({
           await triggerVerifiedCallback(res.order, res.transaction);
         }
       } catch (err) {
-        const typed = err as Error & { cashfreeError?: CashfreeErrorDiagnosticsDto };
+        const typed = err as Error;
         setError(typed.message || 'Unable to verify Cashfree payment status.');
-        setErrorDiagnostics(typed.cashfreeError ?? null);
       } finally {
         setVerifying(false);
       }
@@ -122,7 +118,6 @@ export function CashfreeCheckoutCard({
   const launchCheckoutInternal = useCallback(
     async (forceNewAttempt = false, jsModeHint?: 'sandbox' | 'production') => {
       setError('');
-      setErrorDiagnostics(null);
       setStatusMessage('');
       setLaunching(true);
       try {
@@ -166,13 +161,18 @@ export function CashfreeCheckoutCard({
           setStatusMessage(checkoutResult.error.message);
         }
 
+        // If Cashfree is redirecting the browser to an external 3DS/UPI page,
+        // verification will run automatically upon return via ?cf_order_id=...
+        if (checkoutResult?.redirect) {
+          return;
+        }
+
         // SECURITY: Never trust frontend checkoutResult as payment proof.
         // Always trigger authoritative server-side verification via Cashfree Orders + Payments APIs.
         await runServerVerify(created.order.cashfreeOrderId);
       } catch (err) {
-        const typed = err as Error & { code?: string; cashfreeError?: CashfreeErrorDiagnosticsDto };
+        const typed = err as Error;
         setError(typed.message || 'Unable to launch Cashfree checkout.');
-        setErrorDiagnostics(typed.cashfreeError ?? null);
       } finally {
         setLaunching(false);
         setAutoLaunching(false);
@@ -184,7 +184,6 @@ export function CashfreeCheckoutCard({
   const loadInitialState = useCallback(async () => {
     setLoadingInit(true);
     setError('');
-    setErrorDiagnostics(null);
     try {
       const [cfg, statusRes] = await Promise.all([
         fetchCashfreeConfig(),
@@ -348,49 +347,6 @@ export function CashfreeCheckoutCard({
               <AlertCircle className="w-4 h-4 text-red-600 dark:text-red-400 shrink-0 mt-0.5" />
               <span className="leading-relaxed break-words">{error}</span>
             </div>
-            {errorDiagnostics && (
-              <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-red-200/80 dark:border-red-900/70 p-2.5 font-mono text-[11px] text-red-950 dark:text-red-200 space-y-1">
-                <div className="font-sans font-bold text-[10px] uppercase tracking-wider text-red-700 dark:text-red-400">
-                  Cashfree Request Diagnostics (Safe / Non-Secret)
-                </div>
-                {errorDiagnostics.source && (
-                  <div className="break-all">
-                    <span className="text-red-700/80 dark:text-red-400/80">source:</span>{' '}
-                    {errorDiagnostics.source}
-                  </div>
-                )}
-                {errorDiagnostics.idPreview && (
-                  <div className="break-all">
-                    <span className="text-red-700/80 dark:text-red-400/80">idPreview:</span>{' '}
-                    {errorDiagnostics.idPreview}
-                  </div>
-                )}
-                {errorDiagnostics.secretPreview && (
-                  <div className="break-all">
-                    <span className="text-red-700/80 dark:text-red-400/80">secretPreview:</span>{' '}
-                    {errorDiagnostics.secretPreview}
-                  </div>
-                )}
-                {errorDiagnostics.endpoint && (
-                  <div className="break-all">
-                    <span className="text-red-700/80 dark:text-red-400/80">endpoint:</span>{' '}
-                    {errorDiagnostics.endpoint}
-                  </div>
-                )}
-                {(errorDiagnostics.xApiVersion || errorDiagnostics.apiVersion) && (
-                  <div className="break-all">
-                    <span className="text-red-700/80 dark:text-red-400/80">xApiVersion:</span>{' '}
-                    {errorDiagnostics.xApiVersion || errorDiagnostics.apiVersion}
-                  </div>
-                )}
-                {errorDiagnostics.keyFormatWarnings &&
-                  errorDiagnostics.keyFormatWarnings.length > 0 && (
-                    <div className="pt-1 border-t border-red-200/70 dark:border-red-900/60 font-sans text-amber-900 dark:text-amber-300">
-                      {errorDiagnostics.keyFormatWarnings.join(' ')}
-                    </div>
-                  )}
-              </div>
-            )}
           </div>
         )}
 

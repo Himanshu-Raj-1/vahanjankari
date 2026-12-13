@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { CreateOrderRequest, OrderEntity, PaymentEntity } from 'cashfree-pg';
 import {
-  createCashfreeRestGateway,
+  cashfreeClient,
   inspectCashfreeEnvSafe,
   normalizeCashfreeReturnOrigin,
   probeCashfreeEndpoint,
@@ -81,14 +81,8 @@ export function getCashfreePublicConfig(): CashfreeConfigSummary {
   return getCashfreePublicConfigPayload(isPostgresConfigured());
 }
 
-function createSdkGatewayClient(environmentOverride?: CashfreeEnvironmentMode): CashfreeGatewayClient {
-  const gateway = createCashfreeRestGateway(environmentOverride);
-  return {
-    createOrder: gateway.createOrder,
-    fetchOrder: gateway.fetchOrder,
-    fetchOrderPayments: gateway.fetchOrderPayments,
-    verifyWebhookSignature: gateway.verifyWebhookSignature,
-  };
+function getSharedGatewayClient(): CashfreeGatewayClient {
+  return cashfreeClient;
 }
 
 function roundInr(value: number): number {
@@ -297,7 +291,7 @@ export class CashfreePaymentService {
     gatewayFactory?: () => CashfreeGatewayClient;
   }) {
     this.repo = options?.repository || postgresCashfreeRepository;
-    this.gatewayFactory = options?.gatewayFactory || createSdkGatewayClient;
+    this.gatewayFactory = options?.gatewayFactory || getSharedGatewayClient;
   }
 
   async createPaymentOrder(input: {
@@ -382,7 +376,11 @@ export class CashfreePaymentService {
     const returnUrl =
       input.purpose === 'partner_registration'
         ? `${cleanOrigin}/partner/register?cf_order_id={order_id}&vahan_order_id=${encodeURIComponent(input.vahanOrderId)}`
-        : `${cleanOrigin}/payment/${encodeURIComponent(input.vahanOrderId)}?cf_order_id={order_id}`;
+        : input.purpose === 'echallan_fetch' || input.purpose === 'echallan_payment'
+          ? `${cleanOrigin}/echallan?cf_order_id={order_id}&vahan_order_id=${encodeURIComponent(input.vahanOrderId)}`
+          : input.purpose === 'fastag_payment'
+            ? `${cleanOrigin}/fastag?cf_order_id={order_id}&vahan_order_id=${encodeURIComponent(input.vahanOrderId)}`
+            : `${cleanOrigin}/payment/${encodeURIComponent(input.vahanOrderId)}?cf_order_id={order_id}`;
 
     const notifyUrl = `${cleanOrigin}/api/webhooks/cashfree`;
     const phone = sanitizePhone(input.customerPhone || '');
@@ -550,9 +548,15 @@ export class CashfreePaymentService {
     }
 
     const chosenPayment = selectAuthoritativePayment(cfPayments);
+    const chosenPaymentStatusUpper = chosenPayment
+      ? String(chosenPayment.payment_status || '').trim().toUpperCase()
+      : '';
 
-    // Case 1: Payment attempt exists with SUCCESS
-    if (chosenPayment && String(chosenPayment.payment_status || '').toUpperCase() === 'SUCCESS') {
+    // Case 1: Strict Live Production verification requires BOTH:
+    //   - Cashfree Orders API confirms order_status === 'PAID'
+    //   - Cashfree Payments API confirms payment_status === 'SUCCESS'
+    // Never mark an order PAID or unlock any service if order_status is still ACTIVE/PENDING.
+    if (gatewayOrderStatus === 'PAID' && chosenPayment && chosenPaymentStatusUpper === 'SUCCESS') {
       const cfPaymentId = String(chosenPayment.cf_payment_id || '').trim();
       const paidAmount = roundInr(Number(chosenPayment.payment_amount ?? gatewayOrderAmount));
       const paidCurrency = String(
@@ -564,7 +568,7 @@ export class CashfreePaymentService {
       const paymentMethod = extractSafePaymentMethod(chosenPayment);
       const paymentTimeIso = chosenPayment.payment_time ? String(chosenPayment.payment_time) : null;
 
-      // Strict INR currency validation
+      // Strict INR currency validation on both Order and Payment entities
       if (paidCurrency !== 'INR' || gatewayOrderCurrency !== 'INR') {
         const out = await this.repo.applyVerificationOutcome({
           cashfreeOrderId: stored.cashfreeOrderId,
@@ -602,14 +606,17 @@ export class CashfreePaymentService {
         };
       }
 
-      // Strict exact amount validation (zero tolerance for client tampering)
-      if (Math.abs(paidAmount - stored.expectedAmount) > 0.009) {
+      // Strict exact amount validation on both paidAmount and gatewayOrderAmount (zero tolerance for tampering)
+      if (
+        Math.abs(paidAmount - stored.expectedAmount) > 0.009 ||
+        Math.abs(gatewayOrderAmount - stored.expectedAmount) > 0.009
+      ) {
         const out = await this.repo.applyVerificationOutcome({
           cashfreeOrderId: stored.cashfreeOrderId,
           gatewayOrderStatus,
           nextPaymentStatus: 'MISMATCH_BLOCKED',
           nextReconciliationStatus: 'MISMATCH_REVIEW',
-          failureReason: `Paid amount ₹${paidAmount.toFixed(2)} does not match expected ₹${stored.expectedAmount.toFixed(2)}.`,
+          failureReason: `Paid amount ₹${paidAmount.toFixed(2)} (order ₹${gatewayOrderAmount.toFixed(2)}) does not match expected ₹${stored.expectedAmount.toFixed(2)}.`,
           transaction: cfPaymentId
             ? {
                 cfPaymentId,
@@ -632,6 +639,7 @@ export class CashfreePaymentService {
             details: {
               expectedAmount: stored.expectedAmount,
               paidAmount,
+              gatewayOrderAmount,
               cfPaymentId,
             },
           },
@@ -644,7 +652,7 @@ export class CashfreePaymentService {
         };
       }
 
-      // Payment verified! Enforce Partner Setup ₹249 invariant vs standard report orders
+      // Payment verified! Enforce Partner Setup invariant vs standard report orders
       const isPartnerSetup = stored.paymentPurpose === 'partner_registration';
       const nextPaymentStatus: CashfreePaymentStatus = isPartnerSetup ? 'PAYMENT_RECEIVED' : 'PAID';
       const txVerifyStatus: TransactionVerificationStatus = isPartnerSetup
@@ -653,7 +661,7 @@ export class CashfreePaymentService {
 
       const out = await this.repo.applyVerificationOutcome({
         cashfreeOrderId: stored.cashfreeOrderId,
-        gatewayOrderStatus: gatewayOrderStatus || 'PAID',
+        gatewayOrderStatus: 'PAID',
         nextPaymentStatus,
         // Both Partner Setup and RC/DL/eChallan remain PENDING_ADMIN_APPROVAL until Admin reconciles
         nextReconciliationStatus: 'PENDING_ADMIN_APPROVAL',
@@ -700,15 +708,17 @@ export class CashfreePaymentService {
       };
     }
 
-    // Case 2: Non-success statuses (FAILED, USER_DROPPED, EXPIRED, PENDING)
-    const paymentStatusUpper = chosenPayment
-      ? String(chosenPayment.payment_status || '').toUpperCase()
-      : '';
+    // Case 2: Non-success / unconfirmed statuses (including payment SUCCESS before order_status === PAID)
+    const paymentStatusUpper = chosenPaymentStatusUpper;
     let nextStatus: CashfreePaymentStatus = 'PENDING';
     let txStatus: TransactionVerificationStatus = 'PENDING';
     let failureReason = '';
 
-    if (gatewayOrderStatus === 'EXPIRED') {
+    if (chosenPayment && paymentStatusUpper === 'SUCCESS' && gatewayOrderStatus !== 'PAID') {
+      nextStatus = 'PENDING';
+      txStatus = 'PENDING';
+      failureReason = `Payment attempt reported SUCCESS but Cashfree order_status is ${gatewayOrderStatus} (awaiting PAID).`;
+    } else if (gatewayOrderStatus === 'EXPIRED') {
       nextStatus = 'EXPIRED';
       txStatus = 'EXPIRED';
       failureReason = 'Cashfree payment session expired before completion.';
@@ -716,7 +726,8 @@ export class CashfreePaymentService {
       paymentStatusUpper === 'FAILED' ||
       paymentStatusUpper === 'CANCELLED' ||
       paymentStatusUpper === 'VOID' ||
-      gatewayOrderStatus === 'TERMINATED'
+      gatewayOrderStatus === 'TERMINATED' ||
+      gatewayOrderStatus === 'CANCELLED'
     ) {
       nextStatus = 'FAILED';
       txStatus = 'FAILED';
@@ -873,7 +884,7 @@ export class CashfreePaymentService {
       webhookTimestamp: params.timestampHeader,
       signatureVerified: true,
       processingStatus: 'RECEIVED',
-      processingNote: 'Signature verified via official Cashfree SDK.',
+      processingNote: 'Signature and timestamp verified via HMAC-SHA256.',
       payloadSummary: parsedSummary.safeSummary,
     });
 
@@ -1250,20 +1261,6 @@ export async function probeCashfreeApiConnectivity(
     return result;
   }
 
-  let worksInAlternateEnv: CashfreeEnvironmentMode | null = null;
-  if (primary.status === 401 || primary.status === 403) {
-    const altEnv: CashfreeEnvironmentMode =
-      creds.environment === 'PRODUCTION' ? 'SANDBOX' : 'PRODUCTION';
-    const altProbe = await probeCashfreeEndpoint(altEnv);
-    if (altProbe.authenticated) {
-      worksInAlternateEnv = altEnv;
-    }
-  }
-
-  const mismatchNote = worksInAlternateEnv
-    ? ` NOTE: These keys authenticated on ${worksInAlternateEnv} — credentials do not match CASHFREE_ENVIRONMENT=${creds.environment}.`
-    : '';
-
   const codeTag = primary.code ? ` | code: ${primary.code}` : '';
   const result: CashfreeConnectivityProbeResult = {
     reachable: primary.reachable,
@@ -1271,12 +1268,12 @@ export async function probeCashfreeApiConnectivity(
     environment: creds.environment,
     apiVersion: creds.apiVersion,
     httpStatus: primary.status,
-    worksInAlternateEnv,
+    worksInAlternateEnv: null,
     diagnostics: primary.diagnostics,
-    message: `Cashfree ${creds.environment} API rejected credentials (HTTP ${primary.status ?? 'network'}${codeTag}): ${primary.rawMsg.slice(0, 160)}.${mismatchNote}`,
+    message: `Cashfree ${creds.environment} API rejected credentials (HTTP ${primary.status ?? 'network'}${codeTag}): ${primary.rawMsg.slice(0, 160)}.`,
     checkedAtIso,
   };
-  cachedProbeResult = { result, expiresAtMs: now + 60 * 1000 };
+  cachedProbeResult = { result, expiresAtMs: now + 30 * 1000 };
   return result;
 }
 

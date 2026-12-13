@@ -1781,6 +1781,37 @@ export async function downloadAdminCashfreeCsv(filters?: {
   URL.revokeObjectURL(url);
 }
 
+export interface CashfreeProductionDiagnosticDto {
+  result:
+    | 'AUTHENTICATION_SUCCESS'
+    | 'AUTHENTICATION_FAILED'
+    | 'REQUEST_VALIDATION_FAILED'
+    | 'FORBIDDEN'
+    | 'NETWORK_ERROR';
+  authenticated: boolean;
+  httpStatus: number | null;
+  orderId: string | null;
+  orderStatus: string | null;
+  cashfreeType: string | null;
+  cashfreeCode: string | null;
+  cashfreeMessage: string | null;
+  correlationId: string | null;
+  environment: 'PRODUCTION';
+  apiVersion: string;
+  endpoint: string;
+  checkedAtIso: string;
+  note: string;
+}
+
+export async function adminRunCashfreeProductionDiagnostic(): Promise<CashfreeProductionDiagnosticDto> {
+  const headers = await getAuthHeaders();
+  const res = await fetch('/api/admin/cashfree/diagnostic-create-order', {
+    method: 'POST',
+    headers,
+  });
+  return parseResponse<CashfreeProductionDiagnosticDto>(res);
+}
+
 
 
 
