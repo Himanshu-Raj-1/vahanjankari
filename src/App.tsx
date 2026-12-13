@@ -89,12 +89,6 @@ const BlogListPage = lazyWithRetry(() =>
 const BlogPostPage = lazyWithRetry(() =>
   import('./pages/BlogPostPage').then((m) => ({ default: m.BlogPostPage })),
 );
-const EChallanPage = lazyWithRetry(() =>
-  import('./pages/EChallanPage').then((m) => ({ default: m.EChallanPage })),
-);
-const FastagPage = lazyWithRetry(() =>
-  import('./pages/FastagPage').then((m) => ({ default: m.FastagPage })),
-);
 const PartnerLandingPage = lazyWithRetry(() =>
   import('./pages/PartnerLandingPage').then((m) => ({ default: m.PartnerLandingPage })),
 );
@@ -157,8 +151,6 @@ export default function App() {
                   <Route path="/" element={<HomePage />} />
                   <Route path="/vehicle-check" element={<VehicleCheckPage />} />
                   <Route path="/driving-licence" element={<DrivingLicencePage />} />
-                  <Route path="/echallan" element={<EChallanPage />} />
-                  <Route path="/fastag" element={<FastagPage />} />
 
                 {/* Dedicated SEO Landing Pages */}
                 <Route

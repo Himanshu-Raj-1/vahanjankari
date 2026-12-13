@@ -10,7 +10,6 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
 import { usePortal } from '../context/PortalContext';
 import { searchDlPreview, validateNewOrder, type DlPreviewData } from '../lib/apiClient';
 import {
@@ -132,7 +131,7 @@ export function DrivingLicencePage() {
       );
       return;
     }
-    const activeUser = auth.currentUser || user;
+    const activeUser = user;
     if (!activeUser || !activeUser.emailVerified) {
       openAuthModal(
         'Sign in with Google to create your tracked ₹' +

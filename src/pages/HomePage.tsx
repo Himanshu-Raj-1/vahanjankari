@@ -10,11 +10,9 @@ import {
   Lock,
   Mail,
   Phone,
-  ReceiptText,
   Search,
   Send,
   ShieldCheck,
-  Zap,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { submitPublicContact } from '../lib/apiClient';
@@ -30,8 +28,6 @@ import {
 const HERO_IMG = '/src/assets/images/hero_indian_highway_mobility_1796488621945.jpg';
 const VEHICLE_IMG = '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg';
 const DL_IMG = '/src/assets/images/card_driving_licence_desk_1796488623626.jpg';
-const ECHALLAN_IMG = '/src/assets/images/card_echallan_traffic_compliance_1796638643316.jpg';
-const FASTAG_IMG = '/src/assets/images/card_fastag_highway_toll_1796638646267.jpg';
 
 const HOME_GUIDE_LINKS = [
   {
@@ -84,8 +80,6 @@ export function HomePage() {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [vehicleImgFailed, setVehicleImgFailed] = useState(false);
   const [dlImgFailed, setDlImgFailed] = useState(false);
-  const [echallanImgFailed, setEchallanImgFailed] = useState(false);
-  const [fastagImgFailed, setFastagImgFailed] = useState(false);
 
   const [contactForm, setContactForm] = useState({
     name: '',
@@ -141,9 +135,7 @@ export function HomePage() {
   };
 
   const reportPrice = portalSettings.reportPrice || 40;
-  const fastagFee = portalSettings.fastagPaymentFee ?? 0;
-  const echallanFetchFee = portalSettings.echallanFetchingFee ?? 0;
-  const echallanReportPrice = portalSettings.echallanReportPrice ?? 10;
+  const partnerPrice = portalSettings.partnerReportPrice || 20;
   const cleanPhoneDigits = portalSettings.supportPhone.replace(/\D/g, '').slice(-10) || '9110179556';
 
   return (
@@ -211,25 +203,12 @@ export function HomePage() {
                 </Link>
                 <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
                 <Link
-                  to="/fastag"
+                  to="/partners"
                   className="font-semibold text-navy-900 dark:text-slate-200 hover:text-royal-600 dark:hover:text-blue-400 transition-colors"
                 >
                   {language === 'hi'
-                    ? `FASTag रिचार्ज (₹${fastagFee} शुल्क)`
-                    : `FASTag Recharge (₹${fastagFee} Fee)`}
-                </Link>
-                <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
-                <Link
-                  to="/echallan"
-                  className="font-semibold text-navy-900 dark:text-slate-200 hover:text-royal-600 dark:hover:text-blue-400 transition-colors"
-                >
-                  {language === 'hi'
-                    ? echallanFetchFee === 0
-                      ? `eChallan जांच (मुफ़्त · रिपोर्ट ₹${echallanReportPrice})`
-                      : `eChallan जांच (₹${echallanFetchFee} फेचिंग)`
-                    : echallanFetchFee === 0
-                      ? `eChallan Check (Free · ₹${echallanReportPrice} Report)`
-                      : `eChallan Check (₹${echallanFetchFee} Fetch)`}
+                    ? `डीलर पार्टनर प्रोग्राम (₹${partnerPrice} रिपोर्ट)`
+                    : `Dealer Partner Program (₹${partnerPrice} Report)`}
                 </Link>
               </div>
             </div>
@@ -256,12 +235,12 @@ export function HomePage() {
                 )}
                 <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-navy-950/90 via-navy-950/55 to-transparent p-6 sm:p-7 text-white">
                   <div className="flex items-center gap-2 text-xs font-semibold text-accent-400 mb-1">
-                    <span>{language === 'hi' ? 'अखिल भारतीय वाहन एवं BBPS पोर्टल' : 'Pan-India Vehicle & BBPS Portal'}</span>
+                    <span>{language === 'hi' ? 'अखिल भारतीय RC एवं DL सत्यापन पोर्टल' : 'Pan-India RC & DL Verification Portal'}</span>
                   </div>
                   <p className="text-xs sm:text-sm text-slate-200 leading-relaxed">
                     {language === 'hi'
-                      ? 'व्यक्तिगत UPI QR सत्यापन · PDFKit डाउनलोड रिपोर्ट · हिंदी और अंग्रेज़ी समर्थन'
-                      : 'Verified UPI QR Checkout · Structured PDFKit Reports · Bilingual English & Hindi'}
+                      ? 'सुरक्षित Cashfree भुगतान · संरचित PDF डाउनलोड रिपोर्ट · हिंदी और अंग्रेज़ी समर्थन'
+                      : 'Verified Cashfree Checkout · Structured PDF Reports · Bilingual English & Hindi'}
                   </p>
                 </div>
               </div>
@@ -288,10 +267,10 @@ export function HomePage() {
             </div>
             <div>
               <div className="text-2xl font-extrabold text-accent-600 dark:text-accent-400 tabular-nums font-display">
-                ₹{fastagFee}
+                ₹{partnerPrice}
               </div>
               <div className="text-xs font-medium text-[#64748B] dark:text-slate-400 mt-1">
-                {language === 'hi' ? 'FASTag बिल जांच एवं रिचार्ज सेवा शुल्क' : 'FASTag Fetch & Payment Service Fee'}
+                {language === 'hi' ? 'सत्यापित डीलर पार्टनर रिपोर्ट शुल्क' : 'Verified Dealer Partner Report Rate'}
               </div>
             </div>
             <div>
@@ -299,19 +278,19 @@ export function HomePage() {
                 All-India RTO
               </div>
               <div className="text-xs font-medium text-[#64748B] dark:text-slate-400 mt-1">
-                {language === 'hi' ? 'सभी राज्य RTO एवं BH सीरीज़ समर्थित' : 'State RTOs, BH Series & 37 BBPS Billers'}
+                {language === 'hi' ? 'सभी राज्य RTO एवं BH सीरीज़ समर्थित' : 'All State RTOs & BH Series Supported'}
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. Marquee Verification & BBPS Services Grid */}
+      {/* 2. Marquee Verification Services Grid */}
       <RevealSection className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16 lg:py-20">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-10">
           <div className="max-w-2xl">
             <p className="text-xs font-semibold text-royal-600 dark:text-blue-400 mb-2">
-              {language === 'hi' ? 'प्रमुख सेवाएं' : 'Core Verification & BBPS Services'}
+              {language === 'hi' ? 'प्रमुख सेवाएं' : 'Core Verification Services'}
             </p>
             <h2 className="text-2xl sm:text-3xl font-extrabold text-navy-900 dark:text-white tracking-tight">
               {t.home.servicesHeading}
@@ -408,106 +387,6 @@ export function HomePage() {
                 className="btn-press inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-navy-900 dark:text-slate-100 bg-navy-50 dark:bg-slate-800 hover:bg-navy-100 dark:hover:bg-slate-700 border border-[#E2E8F0] dark:border-slate-700 rounded-xl w-full sm:w-fit whitespace-nowrap"
               >
                 <span>{t.home.dlCardCta}</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
-          </article>
-
-          {/* Card 3: eChallan BBPS */}
-          <article className="group surface-card surface-card-hover rounded-2xl overflow-hidden flex flex-col">
-            <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-800 overflow-hidden border-b border-[#E2E8F0] dark:border-slate-800">
-              {!echallanImgFailed ? (
-                <img
-                  src={ECHALLAN_IMG}
-                  alt="Modern Indian urban intersection traffic monitoring gantry in morning daylight"
-                  width={640}
-                  height={360}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setEchallanImgFailed(true)}
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
-              ) : (
-                <div className="w-full h-full bg-navy-900 flex items-center justify-center text-white">
-                  <ReceiptText className="w-10 h-10 opacity-80" />
-                </div>
-              )}
-            </div>
-            <div className="p-7 flex-1 flex flex-col">
-              <div className="text-xs font-medium text-[#64748B] dark:text-slate-400 mb-2">
-                <span>VahanJankari BBPS</span>
-                <span className="mx-2" aria-hidden="true">·</span>
-                <span>Traffic eChallan</span>
-                <span className="mx-2" aria-hidden="true">·</span>
-                <span className="font-semibold text-accent-600 dark:text-accent-400 tabular-nums">
-                  {echallanFetchFee === 0
-                    ? `FREE Fetch · ₹${echallanReportPrice} PDF Report`
-                    : `₹${echallanFetchFee} Fetch · ₹${echallanReportPrice} Report`}
-                </span>
-              </div>
-              <h3 className="text-xl font-bold text-navy-900 dark:text-white mb-2.5">
-                {language === 'hi' ? 'eChallan जांच और PDF रिपोर्ट' : 'eChallan Check & PDF Report'}
-              </h3>
-              <p className="text-sm text-[#64748B] dark:text-slate-300 leading-relaxed mb-6 flex-1">
-                {language === 'hi'
-                  ? `लाइव VahanJankari BBPS बिलर चुनें, मुफ़्त में वास्तविक चालान विवरण जांचें और मात्र ₹${echallanReportPrice} भुगतान व एडमिन स्वीकृति के बाद PDF रिपोर्ट डाउनलोड करें।`
-                  : `Select an active eChallan biller, fetch live challan details for FREE, and download your verified PDF Report for just ₹${echallanReportPrice} after Admin approval.`}
-              </p>
-              <Link
-                to="/echallan"
-                className="btn-press inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-white bg-navy-900 dark:bg-royal-600 hover:bg-royal-600 dark:hover:bg-royal-500 rounded-xl w-full sm:w-fit whitespace-nowrap"
-              >
-                <span>{language === 'hi' ? 'eChallan जांचें' : 'Check eChallan'}</span>
-                <ArrowRight className="w-4 h-4" />
-              </Link>
-            </div>
-          </article>
-
-          {/* Card 4: FASTag BBPS */}
-          <article className="group surface-card surface-card-hover rounded-2xl overflow-hidden flex flex-col">
-            <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-800 overflow-hidden border-b border-[#E2E8F0] dark:border-slate-800">
-              {!fastagImgFailed ? (
-                <img
-                  src={FASTAG_IMG}
-                  alt="Modern Indian expressway electronic FASTag toll plaza at sunrise"
-                  width={640}
-                  height={360}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setFastagImgFailed(true)}
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
-              ) : (
-                <div className="w-full h-full bg-navy-900 flex items-center justify-center text-white">
-                  <Zap className="w-10 h-10 opacity-80" />
-                </div>
-              )}
-            </div>
-            <div className="p-7 flex-1 flex flex-col">
-              <div className="text-xs font-medium text-[#64748B] dark:text-slate-400 mb-2">
-                <span>32+ FASTag Issuer Banks</span>
-                <span className="mx-2" aria-hidden="true">·</span>
-                <span>NPCI BBPS</span>
-                <span className="mx-2" aria-hidden="true">·</span>
-                <span className="font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums">
-                  ₹{fastagFee} Service Fee
-                </span>
-              </div>
-              <h3 className="text-xl font-bold text-navy-900 dark:text-white mb-2.5">
-                {language === 'hi' ? 'FASTag रिचार्ज और बैंक जांच' : 'FASTag Recharge & Issuer Check'}
-              </h3>
-              <p className="text-sm text-[#64748B] dark:text-slate-300 leading-relaxed mb-6 flex-1">
-                {language === 'hi'
-                  ? `सभी प्रमुख बैंकों के लिए FASTag खाता सत्यापित करें और ₹${fastagFee} सेवा शुल्क पर तुरंत रिचार्ज कर पुष्टि के बाद PDF रसीद डाउनलोड करें।`
-                  : `Verify your FASTag account across major Indian issuing banks, recharge cleanly with ₹${fastagFee} service fee, and download your confirmed PDF receipt.`}
-              </p>
-              <Link
-                to="/fastag"
-                className="btn-press inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold text-navy-900 dark:text-slate-100 bg-navy-50 dark:bg-slate-800 hover:bg-navy-100 dark:hover:bg-slate-700 border border-[#E2E8F0] dark:border-slate-700 rounded-xl w-full sm:w-fit whitespace-nowrap"
-              >
-                <span>{language === 'hi' ? 'FASTag रिचार्ज करें' : 'Recharge FASTag'}</span>
                 <ArrowRight className="w-4 h-4" />
               </Link>
             </div>

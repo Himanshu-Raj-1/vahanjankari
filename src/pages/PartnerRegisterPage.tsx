@@ -1,18 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  updateProfile,
-} from 'firebase/auth';
-import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
   Building2,
   Check,
   CheckCircle2,
-  Copy,
   Eye,
   EyeOff,
   FileText,
@@ -23,18 +17,23 @@ import {
   Trash2,
   Upload,
 } from 'lucide-react';
-import { auth, signInWithGoogleFast } from '../lib/firebase';
+import {
+  mapSupabaseUser,
+  signInWithGoogleOAuth,
+  signUpWithEmailPassword,
+  supabase,
+} from '../lib/supabase';
 import { usePortal } from '../context/PortalContext';
 import {
   createPartnerApplication,
-  submitPartnerRegistrationPayment,
+  getPartnerApplication,
+  listMyPartnerPayments,
   type PartnerApplicationDoc,
   type PartnerBusinessType,
   type PartnerPaymentDoc,
   type PartnerProofType,
 } from '../lib/partnerFirestoreService';
 import {
-  buildFirestoreRefFromCashfree,
   markCashfreeFirestoreSynced,
   syncPartnerRegistrationToServer,
   uploadPartnerDocumentToServer,
@@ -351,46 +350,36 @@ export function PartnerRegisterPage() {
 
     setSubmitting(true);
     try {
-      let current = auth.currentUser;
+      let current = user;
       if (!current) {
         if (authMethod === 'google') {
-          const signedInUser = await signInWithGoogleFast(25000);
-          if (signedInUser.email) setEmail(signedInUser.email);
-          await finalizeApplicationCreation(signedInUser.uid, signedInUser.email || email);
+          await signInWithGoogleOAuth();
           return;
         }
-        const cred = await createUserWithEmailAndPassword(auth, email.trim().toLowerCase(), password);
-        await updateProfile(cred.user, { displayName: fullName.trim() }).catch(() => undefined);
-        await sendEmailVerification(cred.user);
+        const signup = await signUpWithEmailPassword(
+          email.trim().toLowerCase(),
+          password,
+          fullName.trim(),
+          mobile.replace(/\D/g, '').slice(-10),
+        );
+        if (signup.needsEmailConfirmation || !signup.user?.emailVerified) {
+          setAwaitingEmailVerify(true);
+          setSubmitting(false);
+          return;
+        }
+        current = signup.user;
+      }
+
+      if (!current.emailVerified) {
         setAwaitingEmailVerify(true);
         setSubmitting(false);
         return;
       }
 
-      if (!current.emailVerified) {
-        await current.reload();
-        current = auth.currentUser;
-        if (!current?.emailVerified) {
-          await sendEmailVerification(current!);
-          setAwaitingEmailVerify(true);
-          setSubmitting(false);
-          return;
-        }
-        await current.getIdToken(true);
-      }
-
       await finalizeApplicationCreation(current.uid, current.email || email);
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : 'Unable to submit partner application.';
-      if (code === 'auth/popup-closed-by-user') {
-        setError('Google sign-in popup was closed. Please click Submit again to finish registration.');
-      } else if (code === 'auth/operation-not-allowed' || msg.includes('auth/operation-not-allowed')) {
-        setEmailAuthDisabledHint(true);
-        setError(
-          'Email/Password sign-up is still disabled on Firebase project "sapient-marker-78gvj". Enable Email/Password for project "sapient-marker-78gvj" in Firebase Console, or click "Submit with Google" below.',
-        );
-      } else if (code === 'auth/email-already-in-use' || msg.includes('auth/email-already-in-use')) {
+      if (/already registered|already exists/i.test(msg)) {
         setError(
           'An account with this email already exists. Please sign in via Partner Login or use Google Sign-In below.',
         );
@@ -406,18 +395,20 @@ export function PartnerRegisterPage() {
     setError('');
     setSubmitting(true);
     try {
-      const current = auth.currentUser;
-      if (!current) {
-        throw new Error('Session expired. Please sign in again.');
+      if (!supabase) {
+        throw new Error('Authentication service is not configured.');
       }
-      await current.reload();
-      if (!current.emailVerified) {
+      const { data, error: userErr } = await supabase.auth.getUser();
+      if (userErr || !data.user) {
+        throw new Error('Session expired. Please sign in via Partner Login and continue.');
+      }
+      const mapped = mapSupabaseUser(data.user);
+      if (!mapped?.emailVerified) {
         throw new Error(
           'Email is not verified yet. Please click the verification link in your inbox and try again.',
         );
       }
-      await current.getIdToken(true);
-      await finalizeApplicationCreation(current.uid, current.email || email);
+      await finalizeApplicationCreation(mapped.uid, mapped.email || email);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Verification check failed.');
     } finally {
@@ -433,29 +424,19 @@ export function PartnerRegisterPage() {
     }
     setSubmitting(true);
     try {
-      const signedInUser = await signInWithGoogleFast(25000);
-      if (signedInUser.email) setEmail(signedInUser.email);
-      await finalizeApplicationCreation(signedInUser.uid, signedInUser.email || email);
+      await signInWithGoogleOAuth();
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (
-        code !== 'auth/popup-closed-by-user' &&
-        code !== 'auth/popup-cancelled-by-app' &&
-        code !== 'auth/cancelled-popup-request'
-      ) {
-        setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
-      }
-    } finally {
+      setError(err instanceof Error ? err.message : 'Google Sign-In failed.');
       setSubmitting(false);
     }
   }
 
   async function handleCashfreePartnerVerified(
     cfOrder: CashfreeOrderDto,
-    cfTx: CashfreeTransactionDto | null,
+    _cfTx: CashfreeTransactionDto | null,
   ) {
     setError('');
-    if (!activeApp || !auth.currentUser) {
+    if (!activeApp || !user) {
       setError('Please sign in to complete your registration payment.');
       return;
     }
@@ -463,29 +444,28 @@ export function PartnerRegisterPage() {
 
     setSyncingPartnerPayment(true);
     try {
-      const refCode = buildFirestoreRefFromCashfree(cfOrder, cfTx);
-      const res = await submitPartnerRegistrationPayment({
-        userId: auth.currentUser.uid,
-        application: activeApp,
-        utr: refCode,
-        upiIdUsed: `cashfree-${cfOrder.environment.toLowerCase()}`,
-        screenshotUrl: '',
-        paymentMethod: cfOrder.environment === 'SANDBOX' ? 'Cashfree PG (Sandbox)' : 'Cashfree PG',
-        amountOverride: cfOrder.expectedAmount || regFee,
-      });
+      const [updatedApp, payments] = await Promise.all([
+        getPartnerApplication(user.uid),
+        listMyPartnerPayments(user.uid).catch(() => []),
+      ]);
+      const latestPayment = payments[0] || null;
       await markCashfreeFirestoreSynced(activeApp.applicationRef, {
         cashfreeOrderId: cfOrder.cashfreeOrderId,
-        firestorePaymentId: res.payment.paymentId,
+        firestorePaymentId: latestPayment?.paymentId,
       }).catch(() => undefined);
-      setSubmittedPayment(res.payment);
-      setActiveApp(res.application);
+      if (latestPayment) {
+        setSubmittedPayment(latestPayment);
+      }
+      if (updatedApp) {
+        setActiveApp(updatedApp);
+      }
       await refreshPartnerState();
       setStep(6);
     } catch (err) {
       setError(
         err instanceof Error
           ? err.message
-          : 'Cashfree payment received, but recording your partner application status failed.',
+          : 'Cashfree payment received, but refreshing your partner application status failed.',
       );
     } finally {
       setSyncingPartnerPayment(false);

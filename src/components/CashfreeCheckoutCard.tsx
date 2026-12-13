@@ -297,14 +297,8 @@ export function CashfreeCheckoutCard({
                 Cashfree Secure Checkout
               </h3>
               {config && (
-                <span
-                  className={`text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded ${
-                    config.environment === 'SANDBOX'
-                      ? 'bg-amber-400/20 text-amber-200 border border-amber-300/30'
-                      : 'bg-emerald-400/20 text-emerald-200 border border-emerald-300/30'
-                  }`}
-                >
-                  {config.environment === 'SANDBOX' ? 'Sandbox Mode' : 'Live'}
+                <span className="text-[10px] font-mono font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-400/20 text-emerald-200 border border-emerald-300/30">
+                  Live
                 </span>
               )}
             </div>
@@ -323,7 +317,7 @@ export function CashfreeCheckoutCard({
       </div>
 
       <div className="p-5 sm:p-6 space-y-5">
-        {/* Gateway Configuration Notice (when Sandbox secrets or Neon DB URL not yet entered) */}
+        {/* Gateway Configuration Notice (when Production secrets or Supabase DB URL not yet entered) */}
         {config && !config.ready && (
           <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 text-xs text-amber-950 dark:text-amber-200 space-y-2">
             <div className="flex items-start gap-2 font-bold">
@@ -331,12 +325,13 @@ export function CashfreeCheckoutCard({
               <span>Cashfree Payment Gateway Setup Pending</span>
             </div>
             <p className="leading-relaxed">
-              The backend requires active PostgreSQL storage and Cashfree credentials before payment
-              sessions can be created. Missing server environment variables:{' '}
+              The backend requires active Supabase PostgreSQL storage and Cashfree Production
+              credentials before payment sessions can be created. Missing server environment
+              variables:{' '}
               <span className="font-mono font-semibold">
                 {config.missingVariables.join(', ')}
               </span>
-              . Configure them in Google AI Studio Settings → Secrets and restart the server.
+              . Configure them in your server environment variables and restart the server.
             </p>
           </div>
         )}

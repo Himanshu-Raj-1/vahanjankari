@@ -5,7 +5,29 @@ import path from 'path';
 import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
+  // Server-side development proxy target (never exposed as a VITE_* frontend variable)
+  const devBackendTarget =
+    (process.env.DEV_API_PROXY_TARGET || '').trim() ||
+    `http://127.0.0.1:${process.env.PORT || 3000}`;
+
+  // Allow single-service hosts (e.g. Render) to set SUPABASE_URL / SUPABASE_ANON_KEY once
+  // while keeping all private secrets (service_role, DATABASE_URL, Cashfree, Way2API) server-only.
+  const publicSupabaseUrl = (
+    process.env.VITE_SUPABASE_URL ||
+    process.env.SUPABASE_URL ||
+    ''
+  ).trim();
+  const publicSupabaseAnonKey = (
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    process.env.SUPABASE_ANON_KEY ||
+    ''
+  ).trim();
+
   return {
+    define: {
+      'import.meta.env.VITE_SUPABASE_URL': JSON.stringify(publicSupabaseUrl),
+      'import.meta.env.VITE_SUPABASE_ANON_KEY': JSON.stringify(publicSupabaseAnonKey),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -40,13 +62,8 @@ export default defineConfig(() => {
           codeSplitting: {
             groups: [
               {
-                name: 'firebase-firestore',
-                test: /node_modules[\\/]@firebase[\\/]firestore[\\/]/,
-                priority: 35,
-              },
-              {
-                name: 'firebase-core',
-                test: /node_modules[\\/](firebase|@firebase)[\\/]/,
+                name: 'supabase-vendor',
+                test: /node_modules[\\/]@supabase[\\/]/,
                 priority: 30,
               },
               {
@@ -65,6 +82,20 @@ export default defineConfig(() => {
       },
     },
     server: {
+      proxy: {
+        '/api': {
+          target: devBackendTarget,
+          changeOrigin: true,
+        },
+        '/robots.txt': {
+          target: devBackendTarget,
+          changeOrigin: true,
+        },
+        '/sitemap.xml': {
+          target: devBackendTarget,
+          changeOrigin: true,
+        },
+      },
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

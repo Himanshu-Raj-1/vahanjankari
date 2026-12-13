@@ -20,14 +20,12 @@ import { usePortal } from '../context/PortalContext';
 import {
   listMyPartnerPayments,
   submitPartnerCorrections,
-  submitPartnerRegistrationPayment,
   type PartnerApplicationStatus,
   type PartnerBusinessType,
   type PartnerPaymentDoc,
   type PartnerProofType,
 } from '../lib/partnerFirestoreService';
 import {
-  buildFirestoreRefFromCashfree,
   markCashfreeFirestoreSynced,
   uploadPartnerDocumentToServer,
   type CashfreeOrderDto,
@@ -173,27 +171,17 @@ export function PartnerStatusPage() {
     setSuccessMsg('');
     setBusyAction(true);
     try {
-      const refCode = buildFirestoreRefFromCashfree(cfOrder, cfTx);
       const paidAmount = cfOrder.expectedAmount || (portalSettings.partnerRegistrationFee ?? 255);
-      const res = await submitPartnerRegistrationPayment({
-        userId: user.uid,
-        application: partnerApplication,
-        utr: refCode,
-        upiIdUsed: `cashfree-${cfOrder.environment.toLowerCase()}`,
-        screenshotUrl: '',
-        paymentMethod: cfOrder.environment === 'SANDBOX' ? 'Cashfree PG (Sandbox)' : 'Cashfree PG',
-        amountOverride: paidAmount,
-      });
       await markCashfreeFirestoreSynced(partnerApplication.applicationRef, {
         cashfreeOrderId: cfOrder.cashfreeOrderId,
-        firestorePaymentId: res.payment.paymentId,
+        firestorePaymentId: cfTx?.cfPaymentId || cfOrder.cashfreeOrderId,
       }).catch(() => undefined);
       setSuccessMsg(
         `₹${paidAmount} Cashfree payment received! Your application is now Pending Manual Admin Approval.`,
       );
       await handleRefresh();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to record Cashfree payment.');
+      setError(err instanceof Error ? err.message : 'Unable to refresh Cashfree payment status.');
     } finally {
       setBusyAction(false);
     }

@@ -1,0 +1,11 @@
+# Netlify build settings. Secrets are set in the Netlify dashboard, never here.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NITRO_PRESET = "netlify"
+  NODE_VERSION = "22"
+  # These values are public or are ordinary words ("production", "netlify") that appear in the
+  # code, so Netlify's secret scan must not fail the build on them. Real secrets stay scanned.
+  SECRETS_SCAN_OMIT_KEYS = "VITE_SUPABASE_URL,VITE_SUPABASE_PUBLISHABLE_KEY,VITE_SUPABASE_PROJECT_ID,SUPABASE_URL,SUPABASE_PUBLISHABLE_KEY,WAY2API_BASE_URL,CASHFREE_ENV,PUBLIC_APP_URL,NITRO_PRESET"

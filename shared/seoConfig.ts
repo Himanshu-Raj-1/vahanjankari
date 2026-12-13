@@ -100,36 +100,6 @@ export const DEFAULT_SEO_PAGES: SeoPageConfig[] = [
     pageType: 'tool',
   },
   {
-    pageKey: 'echallan',
-    path: '/echallan',
-    title: 'eChallan Check Online India — Traffic Challan Status & PDF | VahanJankari',
-    description:
-      'Check pending Indian traffic eChallans by vehicle registration number with an instant masked preview and unlock full challan details and PDF for ₹5.',
-    keywords:
-      'eChallan check online, traffic challan status by vehicle number, pending challan India, vehicle challan PDF, VahanJankari eChallan',
-    canonicalPath: '/echallan',
-    ogImage: '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg',
-    indexable: true,
-    priority: '0.95',
-    changefreq: 'daily',
-    pageType: 'tool',
-  },
-  {
-    pageKey: 'fastag',
-    path: '/fastag',
-    title: 'FASTag Status Check Online India — Tag Bank & NPCI Details | VahanJankari',
-    description:
-      'Verify Indian vehicle FASTag status, issuer bank, vehicle class, and KYC details online by vehicle number for ₹5 on VahanJankari.',
-    keywords:
-      'FASTag check online, FASTag status by vehicle number, FASTag issuer bank check, NPCI FASTag verification India, VahanJankari FASTag',
-    canonicalPath: '/fastag',
-    ogImage: DEFAULT_OG_IMAGE,
-    indexable: true,
-    priority: '0.95',
-    changefreq: 'daily',
-    pageType: 'tool',
-  },
-  {
     pageKey: 'rc-verification-online',
     path: '/rc-verification-online',
     title: 'RC Verification Online India — Check Vehicle RC Status & PDF',
@@ -532,10 +502,7 @@ export function isPrivateRoute(pathname: string, search = ''): boolean {
   }
   // Never index parameterised citizen lookup URLs (e.g. /vehicle-check?reg=BR24AE5008)
   if (
-    (cleanPath === '/vehicle-check' ||
-      cleanPath === '/driving-licence' ||
-      cleanPath === '/echallan' ||
-      cleanPath === '/fastag') &&
+    (cleanPath === '/vehicle-check' || cleanPath === '/driving-licence') &&
     search.trim().length > 1
   ) {
     return true;

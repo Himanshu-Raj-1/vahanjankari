@@ -49,10 +49,6 @@ function purposeLabel(purpose: string): string {
   const map: Record<string, string> = {
     rc_report: 'RC Report',
     dl_report: 'DL Report',
-    echallan_report: 'eChallan PDF',
-    echallan_fetch: 'eChallan Fetch',
-    echallan_payment: 'eChallan BBPS',
-    fastag_payment: 'FASTag BBPS',
     partner_registration: 'Partner ₹255 Setup',
   };
   return map[purpose] || purpose;
@@ -139,13 +135,13 @@ function reconciliationBadge(status: CashfreeReconciliationStatusDto): { label: 
 function firestoreSyncLabel(status: string): string {
   switch (status) {
     case 'SUBMITTED_PENDING_ADMIN':
-      return 'Firestore Ledger Submitted';
+      return 'Ledger Synced';
     case 'ADMIN_APPROVED':
-      return 'Firestore Admin Approved';
+      return 'Admin Approved';
     case 'ADMIN_REJECTED':
-      return 'Firestore Admin Rejected';
+      return 'Admin Rejected';
     default:
-      return 'Not Submitted';
+      return 'Pending Sync';
   }
 }
 
@@ -345,12 +341,11 @@ export function AdminCashfreeManager() {
                 </p>
               ) : (
                 <p>
-                  Configure missing backend secrets in{' '}
-                  <strong>Google AI Studio → Settings → Secrets</strong>:{' '}
+                  Configure missing backend environment variables:{' '}
                   <span className="font-mono font-bold">
                     {config.missingVariables.join(', ')}
                   </span>
-                  . Admin approvals require server-side Cashfree verification in PostgreSQL.
+                  . Admin approvals require server-side Cashfree verification in Supabase PostgreSQL.
                 </p>
               )}
             </div>
@@ -562,10 +557,6 @@ export function AdminCashfreeManager() {
             <option value="">All Services</option>
             <option value="rc_report">RC Report</option>
             <option value="dl_report">DL Report</option>
-            <option value="echallan_report">eChallan PDF Report</option>
-            <option value="echallan_fetch">eChallan Fetch Fee</option>
-            <option value="echallan_payment">eChallan BBPS Payment</option>
-            <option value="fastag_payment">FASTag BBPS Recharge</option>
             <option value="partner_registration">Partner ₹255 Setup</option>
           </select>
 
@@ -606,11 +597,10 @@ export function AdminCashfreeManager() {
               PostgreSQL Database Connection Required
             </h3>
             <p className="text-xs text-muted dark:text-slate-400 max-w-lg mx-auto leading-relaxed">
-              Add your Neon PostgreSQL <span className="font-mono font-semibold">DATABASE_URL</span>{' '}
-              and Cashfree Sandbox credentials (<span className="font-mono">CASHFREE_CLIENT_ID</span>,{' '}
-              <span className="font-mono">CASHFREE_CLIENT_SECRET</span>) in Google AI Studio Settings →
-              Secrets to view and reconcile live Cashfree transactions. Historical Firestore payments
-              remain accessible in the <strong>Historical Legacy &amp; Approval Queue</strong> tab.
+              Configure your Supabase PostgreSQL <span className="font-mono font-semibold">DATABASE_URL</span>{' '}
+              and Cashfree Production credentials (<span className="font-mono">CASHFREE_CLIENT_ID</span>,{' '}
+              <span className="font-mono">CASHFREE_CLIENT_SECRET</span>) in server environment variables
+              to view and reconcile live Cashfree transactions.
             </p>
           </div>
         ) : loading ? (

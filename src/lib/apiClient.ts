@@ -1,6 +1,12 @@
-import { auth } from './firebase';
+import { getAccessToken } from './supabase';
 
 export type ProviderStatus = 'SUCCESS' | 'FAILED' | 'PENDING' | 'ERROR';
+export type ApiServiceType = 'vehicle' | 'dl';
+
+export function apiUrl(path: string): string {
+  const trimmed = path.trim();
+  return trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+}
 
 export interface VehiclePreviewData {
   registrationNumber: string;
@@ -31,92 +37,21 @@ export interface DlPreviewData {
   lockedFields: string[];
 }
 
-export interface ServiceFeeConfig {
-  fastagFetchingFee: number;
-  fastagPaymentFee: number;
-  echallanFetchingFee: number;
-  echallanPaymentFee: number;
-  echallanReportPrice?: number;
-  updatedBy: string;
-  updatedAtIso: string;
-}
-
-export type BbpsFeeStatus =
-  | 'none'
-  | 'pending'
-  | 'fetch_fee_collected'
-  | 'payment_fee_applied'
-  | 'failed'
-  | 'refunded';
-
-export type FetchOrderStatus =
-  | 'awaiting_payment'
-  | 'payment_pending'
-  | 'verified'
-  | 'rejected'
-  | 'refunded';
-
-export interface ServerFetchFeeRecord {
-  fetchOrderId: string;
-  userId: string;
-  serviceCategory: 'echallan' | 'fastag';
-  opid: string;
-  customerNumber: string;
-  idempotencyKey: string;
-  fetching_fee: number;
-  fee_status: BbpsFeeStatus;
-  status: FetchOrderStatus;
-  utr: string;
-  refundReference: string;
-  createdAtIso: string;
-  updatedAtIso: string;
-}
-
-export interface ServerPaymentQuoteRecord {
-  txId: string;
-  userId: string;
-  serviceCategory: 'echallan' | 'fastag';
-  opid: string;
-  customerNumber: string;
-  idempotencyKey: string;
-  fetchOrderId: string;
-  original_bill_amount: number;
-  fetching_fee: number;
-  payment_service_fee: number;
-  final_payable_amount: number;
-  fee_status: BbpsFeeStatus;
-  providerStatus: 'NOT_INITIATED' | 'PENDING' | 'SUCCESS' | 'FAILED';
-  portalPaymentStatus:
-    | 'awaiting_payment'
-    | 'payment_pending'
-    | 'payment_verified'
-    | 'payment_rejected'
-    | 'refunded';
-  createdAtIso: string;
-  updatedAtIso: string;
-}
-
 export interface CashfreeErrorDiagnosticsDto {
   httpStatus?: number;
   message?: string;
   code?: string;
   type?: string;
-  environment?: 'SANDBOX' | 'PRODUCTION';
+  environment?: 'PRODUCTION';
   apiVersion?: string;
-  source?: string;
-  idPreview?: string;
-  secretPreview?: string;
-  endpoint?: string;
-  xApiVersion?: string;
-  keyFormatWarnings?: string[];
 }
 
 export interface CashfreePublicConfigDto {
   configured: boolean;
   databaseConfigured: boolean;
   ready: boolean;
-  environment: 'SANDBOX' | 'PRODUCTION';
-  jsMode: 'sandbox' | 'production';
+  environment: 'PRODUCTION';
+  jsMode: 'production';
   apiVersion: string;
   webhookPath: string;
   missingVariables: string[];
@@ -124,18 +59,21 @@ export interface CashfreePublicConfigDto {
 
 export interface PortalHealthInfo {
   status: string;
-  portalMode: 'demo' | 'production';
+  portalMode: 'production' | 'demo';
   paymentGateway?: 'cashfree';
   defaultReportPrice: number;
   partnerReportPrice?: number;
   partnerRegistrationFee?: number;
-  echallanReportPrice?: number;
-  serviceFees?: ServiceFeeConfig;
   cashfree?: CashfreePublicConfigDto;
   database?: {
     configured: boolean;
     connected: boolean;
     message?: string;
+  };
+  supabase?: {
+    configured: boolean;
+    authConfigured: boolean;
+    missingVariables: string[];
   };
   timestamp: string;
 }
@@ -159,49 +97,13 @@ export interface Way2ApiRequestLog {
   message: string;
 }
 
-export type ApiServiceType = 'vehicle' | 'dl' | 'echallan' | 'fastag';
-
-export interface MaskedChallanItemData {
-  maskedChallanNumber: string;
-  challanAmount: number;
-  challanDate: string;
-  status: string;
-}
-
-export interface EChallanPreviewData {
-  maskedVehicleNumber: string;
-  registrationNumber: string;
-  maskedOwnerName: string;
-  challanCount: number;
-  totalChallanAmount: number;
-  feePerChallan: number;
-  serviceFee: number;
-  hasOfficialPdf: boolean;
-  challans: MaskedChallanItemData[];
-  lockedFields: string[];
-}
-
-export interface FastagPreviewData {
-  maskedVehicleNumber: string;
-  registrationNumber: string;
-  maskedTagId: string;
-  tagStatus: string;
-  issuerBank: string;
-  vehicleClass: string;
-  serviceFee: number;
-  hasOfficialPdf: boolean;
-  lockedFields: string[];
-}
-
 export interface AdminHealthDiagnostics {
-  portalMode: 'demo' | 'production';
+  portalMode: 'production' | 'demo';
   provider: string;
   serverStatus: string;
   uptimeSeconds: number;
   vehicleApi: { configured: boolean; endpoint?: string; status: string };
   dlApi: { configured: boolean; endpoint?: string; status: string };
-  echallanApi?: { configured: boolean; endpoint?: string; status: string };
-  fastagApi?: { configured: boolean; endpoint?: string; status: string };
   billingSummary?: {
     totalCalls: number;
     chargedCalls: number;
@@ -211,276 +113,19 @@ export interface AdminHealthDiagnostics {
     pendingCalls: number;
   };
   recentLogs?: Way2ApiRequestLog[];
-  kwikapiBbps?: KwikApiBbpsDiagnostics;
   timestamp: string;
 }
 
-export interface BbpsCategorySummary {
-  name: string;
-  billerCount: number;
-  matchesEchallan: boolean;
-  matchesFastag: boolean;
-}
-
-export interface BbpsBillerItem {
-  opid: string;
-  operatorName: string;
-  serviceType: string;
-  bbpsEnabled: boolean;
-  billFetchSupported: boolean;
-  minAmount: number;
-  maxAmount: number;
-  status: string;
-}
-
-export interface BbpsRequiredParam {
-  slot: 'number' | 'opt1' | 'opt2' | 'opt3' | 'opt4' | 'opt5' | 'opt6' | 'opt7' | 'opt8' | 'opt9' | 'opt10';
-  name: string;
-  label: string;
-  placeholder: string;
-  dataType: 'text' | 'number' | 'alphanumeric' | 'date';
-  minLength: number;
-  maxLength: number;
-  regex: string;
-  required: boolean;
-}
-
-export interface BbpsOperatorDetails {
-  opid: string;
-  operatorName: string;
-  serviceType: string;
-  bbpsEnabled: boolean;
-  billFetchSupported: boolean;
-  minAmount: number;
-  maxAmount: number;
-  allowManualAmount: boolean;
-  requiredParams: BbpsRequiredParam[];
-  paymentModes?: string[];
-  paymentChannels?: string[];
-  rawDetails: Record<string, unknown>;
-}
-
-export interface PermanentCategoryRecord {
-  categoryId: string;
-  name: string;
-  serviceCategory: 'fastag' | 'echallan' | 'other';
-  billerCount: number;
-  syncStatus: 'synced' | 'partial' | 'failed';
-  fetchedAtIso: string;
-}
-
-export type BbpsApiMetricKey =
-  | 'fastag_biller_list'
-  | 'fastag_biller_details'
-  | 'echallan_biller_list'
-  | 'echallan_biller_details'
-  | 'live_bill_enquiry'
-  | 'payment'
-  | 'transaction_status';
-
-export interface BbpsApiStatRecord {
-  metricKey: BbpsApiMetricKey;
-  label: string;
-  totalRequests: number;
-  successCount: number;
-  failedCount: number;
-  lastRequestAtIso: string;
-  lastStatus: 'idle' | 'SUCCESS' | 'FAILED' | 'ERROR';
-  lastMessage: string;
-}
-
-export interface BbpsQuotaInfo {
-  limit: number | null;
-  used: number | null;
-  remaining: number | null;
-  observedAtIso: string;
-}
-
-export interface BbpsSyncRunRecord {
-  runId: string;
-  syncType: 'initial_all' | 'missing_details' | 'individual_opid' | 'update_biller';
-  serviceCategory: 'all' | 'fastag' | 'echallan';
-  targetOpid: string;
-  actorUid: string;
-  actorEmail: string;
-  status: 'completed' | 'partial' | 'failed';
-  apiCallsMade: number;
-  recordsSaved: number;
-  recordsFailed: number;
-  quotaRemaining: number;
-  message: string;
-  startedAtIso: string;
-  completedAtIso: string;
-}
-
-export interface BbpsActiveSyncState {
-  inProgress: boolean;
-  syncType: string;
-  startedAtIso: string;
-  progressMessage: string;
-}
-
-export interface PermanentBillerRecord extends BbpsBillerItem {
-  serviceCategory: 'fastag' | 'echallan';
-  status: 'ACTIVE' | 'INACTIVE';
-  description: string;
-  hasFullDetails: boolean;
-  detailsSyncStatus: 'pending' | 'synced' | 'failed';
-  detailsSyncedAtIso: string;
-  lastApiStatus: string;
-  rawBiller: Record<string, unknown>;
-  syncStatus: 'synced' | 'failed';
-  fetchedAtIso: string;
-}
-
-export interface PermanentOperatorDetailRecord extends BbpsOperatorDetails {
-  serviceCategory: 'fastag' | 'echallan';
-  paymentModes: string[];
-  paymentChannels: string[];
-  syncStatus: 'synced' | 'failed';
-  fetchedAtIso: string;
-}
-
-export interface PermanentCacheMeta {
-  lastSuccessfulSyncIso: string;
-  lastSyncStatus: 'idle' | 'synced' | 'partial' | 'failed';
-  apiCallsMade: number;
-  failedSyncAttempts: number;
-  lastErrorMessage: string;
-}
-
-export interface PermanentCacheSnapshot {
-  environment: 'uat' | 'production';
-  configured: boolean;
-  categories: PermanentCategoryRecord[];
-  billers: PermanentBillerRecord[];
-  operatorDetails: Record<string, PermanentOperatorDetailRecord>;
-  counts: {
-    totalCategories: number;
-    totalBillers: number;
-    fastagBillers: number;
-    echallanBillers: number;
-    totalBillerDetails: number;
-    missingFastagDetails: number;
-    missingEchallanDetails: number;
-    totalMissingDetails: number;
-  };
-  meta: PermanentCacheMeta;
-  apiStats: BbpsApiStatRecord[];
-  syncHistory: BbpsSyncRunRecord[];
-  quotaInfo: BbpsQuotaInfo;
-  activeSync: BbpsActiveSyncState;
-  expectedCalls: {
-    initialAllBillers: number;
-    allMissingDetails: number;
-    fastagMissingDetails: number;
-    echallanMissingDetails: number;
-    individualOpid: number;
-  };
-}
-
-export interface BbpsValidationResponse {
-  valid: boolean;
-  providerStatus: 'SUCCESS' | 'PENDING' | 'FAILED';
-  opid: string;
-  validationOrderId: string;
-  referenceId: string;
-  customerName: string;
-  billNumber: string;
-  billDate: string;
-  dueDate: string;
-  dueAmount: number;
-  billPeriod: string;
-  statusMessage: string;
-  additionalDetails: Record<string, string>;
-  rawResponse: Record<string, unknown>;
-  environment: 'uat' | 'production';
-  fetching_fee?: number;
-  fee_status?: BbpsFeeStatus;
-  fetchOrderId?: string;
-  manualFallbackAllowed?: boolean;
-  noBillFound?: boolean;
-  providerErrorCode?: string;
-}
-
-export interface BbpsPaymentResponse {
-  providerStatus: 'SUCCESS' | 'PENDING' | 'FAILED';
-  kwikOrderId: string;
-  providerTxId: string;
-  operatorRef: string;
-  bbpsRefId: string;
-  opid: string;
-  amount: number;
-  message: string;
-  rawResponse: Record<string, unknown>;
-  environment: 'uat' | 'production';
-}
-
-export interface BbpsStatusResponse {
-  providerStatus: 'SUCCESS' | 'PENDING' | 'FAILED';
-  kwikOrderId: string;
-  providerTxId: string;
-  operatorRef: string;
-  bbpsRefId: string;
-  amount: number;
-  message: string;
-  rawResponse: Record<string, unknown>;
-  environment: 'uat' | 'production';
-}
-
-export interface KwikApiCallLog {
-  id: string;
-  timestamp: string;
-  environment: 'uat' | 'production';
-  action: 'categories' | 'billers' | 'operatorFetch' | 'validation' | 'payment' | 'status';
-  service: string;
-  opid: string;
-  orderId: string;
-  providerStatus: string;
-  httpStatus: number;
-  charged: boolean;
-  cached: boolean;
-  durationMs: number;
-  message: string;
-}
-
-export interface KwikApiBbpsDiagnostics {
-  provider: string;
-  environment: 'uat' | 'production';
-  configured: boolean;
-  endpoints: {
-    billers: string;
-    operatorFetch: string;
-    echallanValidation: string;
-    echallanPayment: string;
-    echallanStatus: string;
-    fastagValidation: string;
-    fastagPayment: string;
-    fastagStatus: string;
-  };
-  cachedBillerCount: number;
-  cachedOperatorCount: number;
-  billingSummary: {
-    totalCalls: number;
-    chargedCalls: number;
-    successCalls: number;
-    pendingCalls: number;
-    failedCalls: number;
-  };
-  recentCalls: KwikApiCallLog[];
-}
-
-async function getAuthHeaders(): Promise<Record<string, string>> {
+export async function getAuthHeaders(): Promise<Record<string, string>> {
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-  const user = auth.currentUser;
-  if (user) {
-    const token = await user.getIdToken();
-    headers['X-Firebase-Auth'] = token;
+  const token = await getAccessToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
   return headers;
 }
 
-async function parseResponse<T>(res: Response): Promise<T> {
+export async function parseResponse<T>(res: Response): Promise<T> {
   const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const rawText = await res.text().catch(() => '');
   let data: Record<string, unknown> | null = null;
@@ -520,7 +165,7 @@ async function parseResponse<T>(res: Response): Promise<T> {
 
   if (data === null || (!contentType.includes('application/json') && !rawText.trim().startsWith('{'))) {
     const err = new Error(
-      `Server returned a non-JSON response (HTTP ${res.status}). The backend may be restarting — please retry in a few seconds.`,
+      `Server returned a non-JSON response (HTTP ${res.status}). Please retry in a few seconds.`,
     ) as Error & { status?: number; isNonJson?: boolean };
     err.status = res.status;
     err.isNonJson = true;
@@ -530,12 +175,12 @@ async function parseResponse<T>(res: Response): Promise<T> {
   return data as T;
 }
 
-async function fetchJsonWithRetry<T>(
-  input: string,
+export async function fetchJsonWithRetry<T>(
+  path: string,
   init: RequestInit = {},
   maxRetries = 2,
 ): Promise<T> {
-  const delays = [600, 1400];
+  const delays = [500, 1200];
   let lastError: unknown;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -544,7 +189,7 @@ async function fetchJsonWithRetry<T>(
       if (!mergedHeaders.has('Accept')) {
         mergedHeaders.set('Accept', 'application/json');
       }
-      const res = await fetch(input, {
+      const res = await fetch(apiUrl(path), {
         credentials: 'same-origin',
         ...init,
         headers: mergedHeaders,
@@ -553,28 +198,25 @@ async function fetchJsonWithRetry<T>(
     } catch (err) {
       lastError = err;
       const typed = err as Error & { status?: number; isNonJson?: boolean };
-      const isRetryable =
+      const retryable =
         typed.isNonJson === true ||
         typed.status === 502 ||
         typed.status === 503 ||
         typed.status === 504 ||
         err instanceof TypeError;
-      if (!isRetryable || attempt >= maxRetries) {
-        throw err;
-      }
-      await new Promise((resolve) => setTimeout(resolve, delays[attempt] ?? 1200));
+      if (!retryable || attempt >= maxRetries) throw err;
+      await new Promise((r) => setTimeout(r, delays[attempt] ?? 1000));
     }
   }
-
   throw lastError;
 }
 
 export async function fetchPortalHealth(): Promise<PortalHealthInfo> {
-  const res = await fetch('/api/health');
+  const res = await fetch(apiUrl('/api/health'));
   return parseResponse<PortalHealthInfo>(res);
 }
 
-export async function verifySessionWithServer(timeoutMs = 5000): Promise<{
+export async function verifySessionWithServer(timeoutMs = 6000): Promise<{
   verified: boolean;
   user: { uid: string; email: string; emailVerified: boolean; phoneNumber: string; isAdmin: boolean };
 }> {
@@ -582,7 +224,7 @@ export async function verifySessionWithServer(timeoutMs = 5000): Promise<{
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const res = await fetch('/api/auth/verify', {
+    const res = await fetch(apiUrl('/api/auth/verify'), {
       method: 'POST',
       headers,
       signal: controller.signal,
@@ -605,11 +247,9 @@ export interface VehicleSearchResponse {
   preview?: VehiclePreviewData;
 }
 
-export async function searchVehiclePreview(
-  registrationNumber: string,
-): Promise<VehicleSearchResponse> {
+export async function searchVehiclePreview(registrationNumber: string): Promise<VehicleSearchResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/vehicle/search', {
+  const res = await fetch(apiUrl('/api/vehicle/search'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ registrationNumber }),
@@ -629,12 +269,9 @@ export interface DlSearchResponse {
   preview?: DlPreviewData;
 }
 
-export async function searchDlPreview(
-  licenceNumber: string,
-  dob: string,
-): Promise<DlSearchResponse> {
+export async function searchDlPreview(licenceNumber: string, dob: string): Promise<DlSearchResponse> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/dl/search', {
+  const res = await fetch(apiUrl('/api/dl/search'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ licenceNumber, dob }),
@@ -642,60 +279,10 @@ export async function searchDlPreview(
   return parseResponse<DlSearchResponse>(res);
 }
 
-export interface EChallanSearchResponse {
-  found: boolean;
-  mode: 'demo' | 'production';
-  providerStatus: ProviderStatus;
-  charged?: boolean | null;
-  cached?: boolean;
-  deduplicated?: boolean;
-  requestId?: string;
-  message?: string;
-  preview?: EChallanPreviewData;
-}
-
-export async function searchEchallanPreview(
-  registrationNumber: string,
-): Promise<EChallanSearchResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/echallan/search', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ registrationNumber }),
-  });
-  return parseResponse<EChallanSearchResponse>(res);
-}
-
-export interface FastagSearchResponse {
-  found: boolean;
-  mode: 'demo' | 'production';
-  providerStatus: ProviderStatus;
-  charged?: boolean | null;
-  cached?: boolean;
-  deduplicated?: boolean;
-  requestId?: string;
-  message?: string;
-  preview?: FastagPreviewData;
-}
-
-export async function searchFastagPreview(
-  registrationNumber: string,
-  tagId = '',
-): Promise<FastagSearchResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/fastag/search', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ registrationNumber, tagId }),
-  });
-  return parseResponse<FastagSearchResponse>(res);
-}
-
 export async function validateNewOrder(payload: {
   serviceType: ApiServiceType;
   queryNumber: string;
   dob?: string;
-  challanCount?: number;
   partnerId?: string;
 }): Promise<{
   orderId: string;
@@ -706,14 +293,13 @@ export async function validateNewOrder(payload: {
   userId: string;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/orders/validate', {
+  const res = await fetch(apiUrl('/api/orders/validate'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
   });
   return parseResponse(res);
 }
-
 
 export async function adminFetchFullRecord(payload: {
   serviceType: ApiServiceType;
@@ -732,7 +318,7 @@ export async function adminFetchFullRecord(payload: {
   reportData?: Record<string, string | number | boolean | null>;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/fetch-full-record', {
+  const res = await fetch(apiUrl('/api/admin/fetch-full-record'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -742,7 +328,7 @@ export async function adminFetchFullRecord(payload: {
 
 export async function fetchAdminApiHealth(): Promise<AdminHealthDiagnostics> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/health', { headers });
+  const res = await fetch(apiUrl('/api/admin/health'), { headers });
   return parseResponse(res);
 }
 
@@ -752,7 +338,7 @@ export async function adminSyncServerSeo(payload: {
   settings?: Record<string, unknown>;
 }): Promise<{ synced: boolean; timestamp: string }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/seo/sync', {
+  const res = await fetch(apiUrl('/api/admin/seo/sync'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -771,7 +357,7 @@ export async function downloadReportPdf(payload: {
   reportData: Record<string, unknown>;
 }): Promise<void> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/reports/generate-pdf', {
+  const res = await fetch(apiUrl('/api/reports/generate-pdf'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -798,7 +384,7 @@ export async function submitPublicContact(payload: {
   subject: string;
   message: string;
 }): Promise<{ received: boolean; referenceId: string; message: string }> {
-  const res = await fetch('/api/support/contact', {
+  const res = await fetch(apiUrl('/api/support/contact'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
@@ -807,300 +393,11 @@ export async function submitPublicContact(payload: {
 }
 
 // ============================================================================
-// Unified KwikAPI v3.0.1 BBPS API Client (eChallan & FASTag)
-// ============================================================================
-export async function fetchBbpsCategories(): Promise<{
-  categories: BbpsCategorySummary[];
-  cached: boolean;
-  environment: 'uat' | 'production';
-}> {
-  const res = await fetch('/api/bbps/categories');
-  return parseResponse(res);
-}
-
-export async function fetchBbpsBillers(service: string): Promise<{
-  serviceFilter: string;
-  billers: PermanentBillerRecord[];
-  cached: boolean;
-  source?: 'database';
-  environment: 'uat' | 'production';
-  syncInProgress?: boolean;
-  notice?: string;
-}> {
-  const qs = new URLSearchParams({ service });
-  const res = await fetch(`/api/bbps/billers?${qs.toString()}`);
-  return parseResponse(res);
-}
-
-export async function fetchBbpsOperatorDetails(opid: string): Promise<{
-  found: boolean;
-  details: PermanentOperatorDetailRecord | null;
-  billerSummary: PermanentBillerRecord | null;
-  cached: boolean;
-  source?: 'database';
-  environment: 'uat' | 'production';
-  syncInProgress?: boolean;
-  message?: string;
-}> {
-  const res = await fetch(`/api/bbps/operator/${encodeURIComponent(opid)}`);
-  return parseResponse(res);
-}
-
-export async function fetchAdminBbpsCacheSummary(): Promise<PermanentCacheSnapshot> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/bbps/cache/summary', { headers });
-  return parseResponse<PermanentCacheSnapshot>(res);
-}
-
-export async function adminSyncAllBbpsCache(): Promise<{
-  run: BbpsSyncRunRecord;
-  snapshot: PermanentCacheSnapshot;
-  syncedFastag: number;
-  syncedEchallan: number;
-  warnings: string[];
-}> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/bbps/cache/sync-all', {
-    method: 'POST',
-    headers,
-  });
-  return parseResponse(res);
-}
-
-export async function adminSyncMissingBbpsDetailsApi(payload: {
-  serviceCategory?: 'all' | 'fastag' | 'echallan';
-  maxBatch?: number;
-}): Promise<{
-  run: BbpsSyncRunRecord;
-  snapshot: PermanentCacheSnapshot;
-  syncedOpids: string[];
-  failedOpids: Array<{ opid: string; reason: string }>;
-  remainingUnsynced: number;
-  stoppedForQuota: boolean;
-}> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/bbps/cache/sync-missing-details', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-export async function adminSyncSingleBbpsBillerApi(payload: {
-  opid: string;
-  serviceCategory?: 'fastag' | 'echallan';
-  isManualUpdate?: boolean;
-}): Promise<{
-  skippedAlreadySynced?: boolean;
-  run: BbpsSyncRunRecord | null;
-  detail: PermanentOperatorDetailRecord;
-  biller: PermanentBillerRecord;
-  snapshot: PermanentCacheSnapshot;
-}> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/bbps/cache/sync-biller', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-export async function adminHydrateBbpsServerCache(payload: {
-  categories?: PermanentCategoryRecord[];
-  billers?: PermanentBillerRecord[];
-  operatorDetails?: PermanentOperatorDetailRecord[];
-  meta?: Partial<PermanentCacheMeta>;
-  apiStats?: BbpsApiStatRecord[];
-  syncHistory?: BbpsSyncRunRecord[];
-}): Promise<{ hydrated: boolean; snapshot: PermanentCacheSnapshot }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/bbps/cache/hydrate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-export async function fetchServiceFees(): Promise<ServiceFeeConfig> {
-  const res = await fetch('/api/service-fees');
-  return parseResponse<ServiceFeeConfig>(res);
-}
-
-export async function adminUpdateServiceFees(payload: {
-  fastagFetchingFee: number;
-  fastagPaymentFee: number;
-  echallanFetchingFee: number;
-  echallanPaymentFee: number;
-  echallanReportPrice?: number;
-}): Promise<{ updated: boolean; config: ServiceFeeConfig }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/service-fees', {
-    method: 'PUT',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-export async function initiateBbpsFetchFee(payload: {
-  serviceCategory: 'echallan' | 'fastag';
-  opid: string;
-  customerNumber: string;
-  idempotencyKey?: string;
-}): Promise<{
-  required: boolean;
-  alreadyCollected: boolean;
-  reused: boolean;
-  fetching_fee: number;
-  fee_status: BbpsFeeStatus;
-  record: ServerFetchFeeRecord | null;
-}> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/bbps/fetch-fee/initiate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-
-export async function adminSyncBbpsFetchFeeStatus(payload: {
-  fetchOrderId: string;
-  status: FetchOrderStatus;
-  refundReference?: string;
-  fallbackRecord?: {
-    userId: string;
-    serviceCategory: 'echallan' | 'fastag';
-    opid: string;
-    customerNumber: string;
-    fetching_fee: number;
-    utr?: string;
-  };
-}): Promise<{ updated: boolean; record: ServerFetchFeeRecord }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/bbps/fetch-fee/status', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-export async function calculateServerBbpsFee(payload: {
-  serviceCategory: 'echallan' | 'fastag';
-  opid: string;
-  customerNumber: string;
-  billAmount: number;
-  idempotencyKey?: string;
-  fetchOrderId?: string;
-}): Promise<{ reused: boolean; quote: ServerPaymentQuoteRecord }> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/bbps/calculate-fee', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse(res);
-}
-
-export async function validateBbpsBill(payload: {
-  serviceCategory: 'echallan' | 'fastag';
-  opid: string;
-  params: Record<string, string>;
-  amount?: number;
-  fetchOrderId?: string;
-  customerNumber?: string;
-}): Promise<BbpsValidationResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/bbps/validate', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse<BbpsValidationResponse>(res);
-}
-
-export async function adminExecuteBbpsPayment(payload: {
-  serviceCategory: 'echallan' | 'fastag';
-  opid: string;
-  amount: number;
-  params: Record<string, string>;
-  referenceId?: string;
-  customOrderId?: string;
-  txId?: string;
-}): Promise<BbpsPaymentResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/bbps/pay', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse<BbpsPaymentResponse>(res);
-}
-
-export async function checkBbpsStatus(payload: {
-  serviceCategory: 'echallan' | 'fastag';
-  orderId: string;
-}): Promise<BbpsStatusResponse> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/bbps/status', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  return parseResponse<BbpsStatusResponse>(res);
-}
-
-export async function downloadBbpsReceiptPdf(payload: {
-  txId: string;
-  kwikOrderId: string;
-  serviceCategory: 'echallan' | 'fastag';
-  billerName: string;
-  opid: string;
-  customerNumber: string;
-  customerName?: string;
-  billAmount: number;
-  serviceFee: number;
-  fetchingFee?: number;
-  providerStatus: 'SUCCESS';
-  providerTxId?: string;
-  operatorRef?: string;
-  bbpsRefId?: string;
-  utr?: string;
-  environment: 'uat' | 'production';
-  completedAtIso?: string;
-}): Promise<void> {
-  const headers = await getAuthHeaders();
-  const res = await fetch('/api/bbps/receipt/pdf', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(payload),
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: 'Receipt PDF download failed.' }));
-    throw new Error(err.message || 'Receipt PDF is only available after confirmed SUCCESS.');
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = `VahanJankari_${payload.serviceCategory.toUpperCase()}_Receipt_${payload.kwikOrderId}.pdf`;
-  document.body.appendChild(link);
-  link.click();
-  document.body.removeChild(link);
-  URL.revokeObjectURL(url);
-}
-
-// ============================================================================
-// Partner Panel & Role-Based Pricing API Helpers
+// Partner Program API Helpers
 // ============================================================================
 
 export async function resolvePartnerLoginEmailApi(identifier: string): Promise<{ email: string }> {
-  const res = await fetch('/api/partner/resolve-login', {
+  const res = await fetch(apiUrl('/api/partner/resolve-login'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ identifier }),
@@ -1116,7 +413,7 @@ export async function syncPartnerRegistrationToServer(payload: {
   shopName: string;
 }): Promise<{ synced: boolean }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/partner/register-sync', {
+  const res = await fetch(apiUrl('/api/partner/register-sync'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -1124,28 +421,9 @@ export async function syncPartnerRegistrationToServer(payload: {
   return parseResponse(res);
 }
 
-export async function adminSyncPartnerStateToServer(payload: {
-  uid: string;
-  partnerId?: string;
-  applicationRef?: string;
-  email?: string;
-  mobile?: string;
-  fullName?: string;
-  shopName?: string;
-  applicationStatus:
-    | 'payment_pending'
-    | 'payment_failed'
-    | 'pending_admin_review'
-    | 'under_review'
-    | 'correction_required'
-    | 'approved'
-    | 'rejected';
-  accountStatus: 'inactive' | 'active' | 'suspended';
-  paymentStatus: 'payment_pending' | 'pending_verification' | 'paid' | 'failed' | 'refunded';
-  suspensionReason?: string;
-}): Promise<{ synced: boolean }> {
+export async function adminSyncPartnerStateToServer(payload: Record<string, unknown>): Promise<{ synced: boolean }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/partner/sync-state', {
+  const res = await fetch(apiUrl('/api/admin/partner/sync-state'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -1154,29 +432,10 @@ export async function adminSyncPartnerStateToServer(payload: {
 }
 
 export async function adminBatchSyncPartnersToServer(
-  entries: Array<{
-    uid: string;
-    partnerId?: string;
-    applicationRef?: string;
-    email?: string;
-    mobile?: string;
-    fullName?: string;
-    shopName?: string;
-    applicationStatus:
-      | 'payment_pending'
-      | 'payment_failed'
-      | 'pending_admin_review'
-      | 'under_review'
-      | 'correction_required'
-      | 'approved'
-      | 'rejected';
-    accountStatus: 'inactive' | 'active' | 'suspended';
-    paymentStatus: 'payment_pending' | 'pending_verification' | 'paid' | 'failed' | 'refunded';
-    suspensionReason?: string;
-  }>,
+  entries: Array<Record<string, unknown>>,
 ): Promise<{ synced: boolean; count: number }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/partner/sync-batch', {
+  const res = await fetch(apiUrl('/api/admin/partner/sync-batch'), {
     method: 'POST',
     headers,
     body: JSON.stringify({ entries }),
@@ -1193,7 +452,7 @@ export async function adminUpdateRolePricingApi(payload: {
   config: { normalReportPrice: number; partnerReportPrice: number; partnerRegistrationFee: number };
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/pricing-config', {
+  const res = await fetch(apiUrl('/api/admin/pricing-config'), {
     method: 'PUT',
     headers,
     body: JSON.stringify(payload),
@@ -1204,13 +463,7 @@ export async function adminUpdateRolePricingApi(payload: {
 function readFileAsDataUrl(file: File): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-      } else {
-        reject(new Error('Unable to read selected file.'));
-      }
-    };
+    reader.onload = () => (typeof reader.result === 'string' ? resolve(reader.result) : reject(new Error('Read failed')));
     reader.onerror = () => reject(new Error('Failed to read selected file.'));
     reader.readAsDataURL(file);
   });
@@ -1229,52 +482,24 @@ export async function uploadPartnerDocumentToServer(
     throw new Error('File size must be 5 MB or less.');
   }
 
-  onProgress?.(15);
+  onProgress?.(20);
   const dataUrl = await readFileAsDataUrl(file);
-  onProgress?.(35);
-
-  const user = auth.currentUser;
-  if (!user) {
+  const token = await getAccessToken();
+  if (!token) {
     throw new Error('Please sign in first to upload verification documents.');
   }
-  const token = await user.getIdToken();
+  onProgress?.(45);
 
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
-    xhr.open('POST', '/api/partner/docs/upload', true);
-    xhr.setRequestHeader('Content-Type', 'application/json');
-    xhr.setRequestHeader('X-Firebase-Auth', token);
-
-    xhr.upload.onprogress = (evt) => {
-      if (evt.lengthComputable && onProgress) {
-        const pct = Math.min(95, Math.round(35 + (evt.loaded / evt.total) * 60));
-        onProgress(pct);
-      }
-    };
-
-    xhr.onload = () => {
-      onProgress?.(100);
-      try {
-        const parsed = JSON.parse(xhr.responseText || '{}');
-        if (xhr.status >= 200 && xhr.status < 300) {
-          resolve(parsed);
-        } else {
-          reject(new Error(parsed.message || 'Document upload failed.'));
-        }
-      } catch {
-        reject(new Error('Document upload failed.'));
-      }
-    };
-
-    xhr.onerror = () => reject(new Error('Network error while uploading document.'));
-    xhr.send(
-      JSON.stringify({
-        dataUrl,
-        fileName: file.name,
-        purpose,
-      }),
-    );
+  const res = await fetch(apiUrl('/api/partner/docs/upload'), {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ dataUrl, fileName: file.name, purpose }),
   });
+  onProgress?.(100);
+  return parseResponse(res);
 }
 
 export async function fetchAuthorizedPartnerDocBlobUrl(
@@ -1284,7 +509,7 @@ export async function fetchAuthorizedPartnerDocBlobUrl(
     return { blobUrl: docUrl, contentType: 'image/jpeg' };
   }
   const headers = await getAuthHeaders();
-  const res = await fetch(docUrl, { headers });
+  const res = await fetch(apiUrl(docUrl), { headers });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: 'Unable to load document.' }));
     throw new Error(err.message || 'Unable to load document.');
@@ -1310,7 +535,7 @@ export async function downloadPartnerReceiptPdf(payload: {
   paidAtIso?: string;
 }): Promise<void> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/partner/receipt/pdf', {
+  const res = await fetch(apiUrl('/api/partner/receipt/pdf'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -1331,17 +556,10 @@ export async function downloadPartnerReceiptPdf(payload: {
 }
 
 // ============================================================================
-// Cashfree Payments PG (ONLY Payment Gateway) + PostgreSQL Ledger API Client
+// Cashfree Production PG API Client (ONLY Payment Gateway)
 // ============================================================================
 
-export type CashfreePurposeDto =
-  | 'rc_report'
-  | 'dl_report'
-  | 'echallan_report'
-  | 'echallan_fetch'
-  | 'echallan_payment'
-  | 'fastag_payment'
-  | 'partner_registration';
+export type CashfreePurposeDto = 'rc_report' | 'dl_report' | 'partner_registration';
 
 export type CashfreePaymentStatusDto =
   | 'CREATED'
@@ -1399,7 +617,7 @@ export interface CashfreeOrderDto {
   customerName: string;
   partnerId: string;
   paymentPurpose: CashfreePurposeDto;
-  environment: 'SANDBOX' | 'PRODUCTION';
+  environment: 'PRODUCTION';
   expectedAmount: number;
   currency: 'INR';
   paymentStatus: CashfreePaymentStatusDto;
@@ -1448,7 +666,7 @@ export interface CashfreeWebhookEventDto {
 }
 
 export interface CashfreeAuditLogDto {
-  id: number;
+  id: string | number;
   vahanOrderId: string;
   cashfreeOrderId: string;
   actorUid: string;
@@ -1489,10 +707,23 @@ export interface AdminCashfreeTransactionsResponse {
   };
 }
 
-/**
- * Formats a server-verified Cashfree Payment ID into a rule-compliant 6-40
- * alphanumeric Firestore reference without requiring any manual customer UTR entry.
- */
+export interface CashfreeUnlockedReportDto {
+  reportId: string;
+  vahanOrderId: string;
+  cashfreeOrderId: string;
+  customerUid: string;
+  serviceType: 'vehicle' | 'dl';
+  queryNumber: string;
+  dob: string;
+  mode: 'demo' | 'production';
+  paymentReference: string;
+  providerRequestId: string;
+  reportData: Record<string, unknown>;
+  downloadCount: number;
+  createdAtIso: string;
+  updatedAtIso: string;
+}
+
 export function buildFirestoreRefFromCashfree(
   order: CashfreeOrderDto,
   tx: CashfreeTransactionDto | null,
@@ -1500,10 +731,7 @@ export function buildFirestoreRefFromCashfree(
   const raw = tx?.cfPaymentId || order.cfOrderId || order.cashfreeOrderId;
   const alnum = raw.replace(/[^A-Za-z0-9]/g, '').toUpperCase();
   const prefixed = alnum.startsWith('CF') ? alnum : `CF${alnum}`;
-  if (prefixed.length >= 6) {
-    return prefixed.slice(0, 40);
-  }
-  return `${prefixed}000000`.slice(0, 12);
+  return prefixed.length >= 6 ? prefixed.slice(0, 40) : `${prefixed}000000`.slice(0, 12);
 }
 
 export async function fetchCashfreeConfig(): Promise<CashfreePublicConfigDto> {
@@ -1518,11 +746,7 @@ export async function createCashfreePaymentOrder(payload: {
   partnerId?: string;
   description?: string;
   forceNewAttempt?: boolean;
-}): Promise<{
-  order: CashfreeOrderDto;
-  reused: boolean;
-  jsMode: 'sandbox' | 'production';
-}> {
+}): Promise<{ order: CashfreeOrderDto; reused: boolean; jsMode: 'production' }> {
   const headers = await getAuthHeaders();
   return fetchJsonWithRetry('/api/payments/cashfree/orders', {
     method: 'POST',
@@ -1541,31 +765,11 @@ export async function verifyCashfreePaymentOrder(
   message: string;
 }> {
   const headers = await getAuthHeaders();
-  return fetchJsonWithRetry(
-    `/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/verify`,
-    {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(cashfreeOrderId ? { cashfreeOrderId } : {}),
-    },
-  );
-}
-
-export interface CashfreeUnlockedReportDto {
-  reportId: string;
-  vahanOrderId: string;
-  cashfreeOrderId: string;
-  customerUid: string;
-  serviceType: 'vehicle' | 'dl' | 'echallan' | 'fastag';
-  queryNumber: string;
-  dob: string;
-  mode: 'demo' | 'production';
-  paymentReference: string;
-  providerRequestId: string;
-  reportData: Record<string, unknown>;
-  downloadCount: number;
-  createdAtIso: string;
-  updatedAtIso: string;
+  return fetchJsonWithRetry(`/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/verify`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(cashfreeOrderId ? { cashfreeOrderId } : {}),
+  });
 }
 
 export async function fetchCashfreeOrderStatus(vahanOrderId: string): Promise<{
@@ -1575,22 +779,15 @@ export async function fetchCashfreeOrderStatus(vahanOrderId: string): Promise<{
   unlockedReport?: CashfreeUnlockedReportDto | null;
 }> {
   const headers = await getAuthHeaders();
-  return fetchJsonWithRetry(
-    `/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/status`,
-    {
-      method: 'GET',
-      headers,
-    },
-  );
+  return fetchJsonWithRetry(`/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/status`, {
+    method: 'GET',
+    headers,
+  });
 }
 
 export async function unlockCashfreeVerifiedReport(
   vahanOrderId: string,
-  payload: {
-    serviceType: 'vehicle' | 'dl' | 'echallan' | 'fastag';
-    queryNumber: string;
-    dob?: string;
-  },
+  payload: { serviceType: 'vehicle' | 'dl'; queryNumber: string; dob?: string },
 ): Promise<{
   unlocked: boolean;
   cachedFromDb?: boolean;
@@ -1601,7 +798,7 @@ export async function unlockCashfreeVerifiedReport(
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch(
-    `/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/unlock-report`,
+    apiUrl(`/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/unlock-report`),
     {
       method: 'POST',
       headers,
@@ -1616,13 +813,10 @@ export async function fetchCashfreeUnlockedReport(vahanOrderId: string): Promise
   report: CashfreeUnlockedReportDto | null;
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch(
-    `/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/report`,
-    {
-      method: 'GET',
-      headers,
-    },
-  );
+  const res = await fetch(apiUrl(`/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/report`), {
+    method: 'GET',
+    headers,
+  });
   return parseResponse(res);
 }
 
@@ -1630,7 +824,7 @@ export async function fetchMyCashfreeUnlockedReports(): Promise<{
   reports: CashfreeUnlockedReportDto[];
 }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/payments/cashfree/my-reports', {
+  const res = await fetch(apiUrl('/api/payments/cashfree/my-reports'), {
     method: 'GET',
     headers,
   });
@@ -1642,25 +836,19 @@ export async function incrementCashfreeReportDownload(
 ): Promise<{ updated: boolean; report: CashfreeUnlockedReportDto }> {
   const headers = await getAuthHeaders();
   const res = await fetch(
-    `/api/payments/cashfree/reports/${encodeURIComponent(reportId)}/download`,
-    {
-      method: 'POST',
-      headers,
-    },
+    apiUrl(`/api/payments/cashfree/reports/${encodeURIComponent(reportId)}/download`),
+    { method: 'POST', headers },
   );
   return parseResponse(res);
 }
 
 export async function markCashfreeFirestoreSynced(
   vahanOrderId: string,
-  payload: {
-    cashfreeOrderId: string;
-    firestorePaymentId?: string;
-  },
+  payload: { cashfreeOrderId: string; firestorePaymentId?: string },
 ): Promise<{ synced: boolean; order: CashfreeOrderDto }> {
   const headers = await getAuthHeaders();
   const res = await fetch(
-    `/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/firestore-sync`,
+    apiUrl(`/api/payments/cashfree/orders/${encodeURIComponent(vahanOrderId)}/firestore-sync`),
     {
       method: 'POST',
       headers,
@@ -1685,30 +873,23 @@ export async function adminListCashfreeTransactions(filters?: {
   const qs = new URLSearchParams();
   if (filters) {
     for (const [k, v] of Object.entries(filters)) {
-      if (v !== undefined && v !== null && String(v).trim() !== '') {
-        qs.set(k, String(v));
-      }
+      if (v !== undefined && v !== null && String(v).trim() !== '') qs.set(k, String(v));
     }
   }
   const query = qs.toString();
-  const res = await fetch(`/api/admin/cashfree/transactions${query ? `?${query}` : ''}`, {
+  const res = await fetch(apiUrl(`/api/admin/cashfree/transactions${query ? `?${query}` : ''}`), {
     method: 'GET',
     headers,
   });
   return parseResponse<AdminCashfreeTransactionsResponse>(res);
 }
 
-export async function adminGetCashfreeOrderDetails(
-  cashfreeOrderId: string,
-): Promise<CashfreeOrderDetailsDto> {
+export async function adminGetCashfreeOrderDetails(cashfreeOrderId: string): Promise<CashfreeOrderDetailsDto> {
   const headers = await getAuthHeaders();
-  const res = await fetch(
-    `/api/admin/cashfree/orders/${encodeURIComponent(cashfreeOrderId)}`,
-    {
-      method: 'GET',
-      headers,
-    },
-  );
+  const res = await fetch(apiUrl(`/api/admin/cashfree/orders/${encodeURIComponent(cashfreeOrderId)}`), {
+    method: 'GET',
+    headers,
+  });
   return parseResponse<CashfreeOrderDetailsDto>(res);
 }
 
@@ -1720,11 +901,8 @@ export async function adminReverifyCashfreeOrder(cashfreeOrderId: string): Promi
 }> {
   const headers = await getAuthHeaders();
   const res = await fetch(
-    `/api/admin/cashfree/orders/${encodeURIComponent(cashfreeOrderId)}/verify`,
-    {
-      method: 'POST',
-      headers,
-    },
+    apiUrl(`/api/admin/cashfree/orders/${encodeURIComponent(cashfreeOrderId)}/verify`),
+    { method: 'POST', headers },
   );
   return parseResponse(res);
 }
@@ -1735,7 +913,7 @@ export async function adminReconcileCashfreeOrder(payload: {
   note?: string;
 }): Promise<{ reconciled: boolean; order: CashfreeOrderDto }> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/cashfree/reconcile', {
+  const res = await fetch(apiUrl('/api/admin/cashfree/reconcile'), {
     method: 'POST',
     headers,
     body: JSON.stringify(payload),
@@ -1743,32 +921,21 @@ export async function adminReconcileCashfreeOrder(payload: {
   return parseResponse(res);
 }
 
-export async function downloadAdminCashfreeCsv(filters?: {
-  search?: string;
-  paymentStatus?: string;
-  reconciliationStatus?: string;
-  purpose?: string;
-  environment?: string;
-  dateFrom?: string;
-  dateTo?: string;
-}): Promise<void> {
+export async function downloadAdminCashfreeCsv(filters?: Record<string, string | undefined>): Promise<void> {
   const headers = await getAuthHeaders();
   const qs = new URLSearchParams();
   if (filters) {
     for (const [k, v] of Object.entries(filters)) {
-      if (v !== undefined && v !== null && String(v).trim() !== '') {
-        qs.set(k, String(v));
-      }
+      if (v && v.trim() !== '') qs.set(k, v);
     }
   }
   const query = qs.toString();
-  const res = await fetch(`/api/admin/cashfree/export.csv${query ? `?${query}` : ''}`, {
+  const res = await fetch(apiUrl(`/api/admin/cashfree/export.csv${query ? `?${query}` : ''}`), {
     method: 'GET',
     headers,
   });
   if (!res.ok) {
-    const err = await res.json().catch(() => ({ message: 'Unable to export CSV.' }));
-    throw new Error(err.message || 'Unable to export Cashfree transactions CSV.');
+    throw new Error('Unable to export Cashfree transactions CSV.');
   }
   const blob = await res.blob();
   const url = URL.createObjectURL(blob);
@@ -1805,14 +972,9 @@ export interface CashfreeProductionDiagnosticDto {
 
 export async function adminRunCashfreeProductionDiagnostic(): Promise<CashfreeProductionDiagnosticDto> {
   const headers = await getAuthHeaders();
-  const res = await fetch('/api/admin/cashfree/diagnostic-create-order', {
+  const res = await fetch(apiUrl('/api/admin/cashfree/diagnostic-create-order'), {
     method: 'POST',
     headers,
   });
   return parseResponse<CashfreeProductionDiagnosticDto>(res);
 }
-
-
-
-
-

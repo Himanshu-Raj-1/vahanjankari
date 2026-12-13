@@ -10,7 +10,6 @@ import {
   Search,
   ShieldAlert,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
 import { usePortal } from '../context/PortalContext';
 import {
   searchVehiclePreview,
@@ -141,7 +140,7 @@ export function VehicleCheckPage() {
       );
       return;
     }
-    const activeUser = auth.currentUser || user;
+    const activeUser = user;
     if (!activeUser || !activeUser.emailVerified) {
       openAuthModal(
         'Sign in with Google to create your tracked ₹' +

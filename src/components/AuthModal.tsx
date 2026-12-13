@@ -1,14 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  sendEmailVerification,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  updateProfile,
-} from 'firebase/auth';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, CheckCircle2, Loader2, Lock, Mail, User, X } from 'lucide-react';
-import { auth, cancelPendingGooglePopup, signInWithGoogleFast } from '../lib/firebase';
+import {
+  sendPasswordReset,
+  signInWithEmailPassword,
+  signInWithGoogleOAuth,
+  signUpWithEmailPassword,
+} from '../lib/supabase';
 import { usePortal } from '../context/PortalContext';
 
 type AuthMode = 'signin' | 'signup';
@@ -55,7 +53,6 @@ export function AuthModal() {
 
   useEffect(() => {
     if (!authModal.open) {
-      cancelPendingGooglePopup();
       setGoogleLoading(false);
       setEmailLoading(false);
       setSlowPopupHint(false);
@@ -100,7 +97,6 @@ export function AuthModal() {
   const isHi = language === 'hi';
 
   const handleCancelGoogle = () => {
-    cancelPendingGooglePopup();
     setGoogleLoading(false);
     setSlowPopupHint(false);
     setError('');
@@ -113,43 +109,9 @@ export function AuthModal() {
     setSlowPopupHint(false);
     setGoogleLoading(true);
     try {
-      await signInWithGoogleFast(25000);
-      if (!successHandledRef.current) {
-        successHandledRef.current = true;
-        const callback = authModal.onSuccess;
-        closeAuthModal();
-        if (callback) callback();
-      }
+      await signInWithGoogleOAuth();
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/popup-cancelled-by-app' ||
-        code === 'auth/cancelled-popup-request'
-      ) {
-        // User dismissed or retried — reset silently without alarming error
-      } else if (code === 'auth/popup-blocked') {
-        setError(
-          isHi
-            ? 'आपके ब्राउज़र ने Google पॉपअप ब्लॉक कर दिया है। पॉपअप अनुमति दें और फिर से प्रयास करें, या नीचे ईमेल से साइन इन करें।'
-            : 'Your browser blocked the Google sign-in popup. Please allow popups for this site and click again, or use Email Sign In below.',
-        );
-      } else if (code === 'auth/popup-timeout') {
-        setError(
-          isHi
-            ? 'Google साइन इन में ज्यादा समय लग रहा है। जांचें कि Google विंडो पीछे खुली तो नहीं है, फिर से प्रयास करें।'
-            : 'Google sign-in timed out. Check if a Google popup window is open behind this tab, or click Continue with Google to retry.',
-        );
-      } else if (code === 'auth/network-request-failed') {
-        setError(
-          isHi
-            ? 'नेटवर्क धीमा या बाधित है। कृपया इंटरनेट जांचें और फिर से प्रयास करें।'
-            : 'Network connection interrupted during sign-in. Please check your internet and try again.',
-        );
-      } else {
-        setError(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
-      }
-    } finally {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed. Please try again.');
       setGoogleLoading(false);
       setSlowPopupHint(false);
     }
@@ -188,25 +150,29 @@ export function AuthModal() {
     setEmailLoading(true);
     try {
       if (mode === 'signup') {
-        const cred = await createUserWithEmailAndPassword(auth, cleanEmail, password);
-        await updateProfile(cred.user, { displayName: fullName.trim() });
-        await sendEmailVerification(cred.user);
-        setInfoMsg(
-          isHi
-            ? `खाता बन गया! ${cleanEmail} पर सत्यापन लिंक भेजा गया है। कृपया अपना ईमेल सत्यापित करें और फिर साइन इन करें।`
-            : `Account created! A verification link has been sent to ${cleanEmail}. Please verify your inbox, then sign in to place orders.`,
-        );
-        setMode('signin');
-        setPassword('');
-        setConfirmPassword('');
-      } else {
-        const cred = await signInWithEmailAndPassword(auth, cleanEmail, password);
-        if (!cred.user.emailVerified) {
-          await sendEmailVerification(cred.user).catch(() => {});
+        const result = await signUpWithEmailPassword(cleanEmail, password, fullName.trim());
+        if (result.needsEmailConfirmation) {
           setInfoMsg(
             isHi
-              ? 'आपका ईमेल अभी सत्यापित नहीं है। हमने एक नया सत्यापन लिंक भेजा है—लिंक पर क्लिक करें और फिर साइन इन करें।'
-              : 'Your email is not verified yet. We sent a fresh verification link to your inbox—please click it and sign in again.',
+              ? `खाता बन गया! ${cleanEmail} पर सत्यापन लिंक भेजा गया है। कृपया अपना ईमेल सत्यापित करें और फिर साइन इन करें।`
+              : `Account created! A verification link has been sent to ${cleanEmail}. Please verify your inbox, then sign in to place orders.`,
+          );
+          setMode('signin');
+          setPassword('');
+          setConfirmPassword('');
+        } else if (!successHandledRef.current) {
+          successHandledRef.current = true;
+          const callback = authModal.onSuccess;
+          closeAuthModal();
+          if (callback) callback();
+        }
+      } else {
+        const signedIn = await signInWithEmailPassword(cleanEmail, password);
+        if (!signedIn.emailVerified) {
+          setInfoMsg(
+            isHi
+              ? 'आपका ईमेल अभी सत्यापित नहीं है। कृपया अपने इनबॉक्स में भेजे गए सत्यापन लिंक पर क्लिक करें और फिर साइन इन करें।'
+              : 'Your email is not verified yet. Please click the verification link in your inbox and sign in again.',
           );
           return;
         }
@@ -218,31 +184,21 @@ export function AuthModal() {
         }
       }
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (code === 'auth/email-already-in-use') {
+      const msg = err instanceof Error ? err.message : 'Authentication failed. Please try again.';
+      if (/already registered|already exists/i.test(msg)) {
         setError(
           isHi
             ? 'इस ईमेल से पहले से खाता मौजूद है। कृपया Sign In का उपयोग करें।'
             : 'An account with this email already exists. Switch to Sign In instead.',
         );
-      } else if (
-        code === 'auth/invalid-credential' ||
-        code === 'auth/wrong-password' ||
-        code === 'auth/user-not-found'
-      ) {
+      } else if (/invalid login credentials|invalid email or password/i.test(msg)) {
         setError(
           isHi
             ? 'ईमेल या पासवर्ड गलत है। कृपया दोबारा जांचें।'
             : 'Incorrect email or password. Please check your credentials or sign up.',
         );
-      } else if (code === 'auth/operation-not-allowed') {
-        setError(
-          isHi
-            ? 'Firebase प्रोजेक्ट "sapient-marker-78gvj" में Email/Password लॉगिन चालू नहीं है। Firebase Console में इस प्रोजेक्ट के लिए Email/Password चालू करें या ऊपर Google से जारी रखें।'
-            : 'Email/Password sign-in is disabled on Firebase project "sapient-marker-78gvj". Enable Email/Password for this project in Firebase Console, or continue with Google above.',
-        );
       } else {
-        setError(err instanceof Error ? err.message : 'Authentication failed. Please try again.');
+        setError(msg);
       }
     } finally {
       setEmailLoading(false);
@@ -259,7 +215,7 @@ export function AuthModal() {
     }
     setEmailLoading(true);
     try {
-      await sendPasswordResetEmail(auth, cleanEmail);
+      await sendPasswordReset(cleanEmail);
       setInfoMsg(`Password reset link sent to ${cleanEmail}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to send password reset email.');

@@ -1,0 +1,43 @@
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SUPABASE_URL: ${SUPABASE_URL:-}
+        SUPABASE_ANON_KEY: ${SUPABASE_ANON_KEY:-}
+    container_name: vahanjankari-app
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3000}:3000"
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:3000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+
+  # Optional local PostgreSQL profile for offline schema/migration testing:
+  # Run with: docker compose --profile local-db up -d
+  postgres:
+    image: postgres:16-alpine
+    container_name: vahanjankari-local-pg
+    profiles: ["local-db"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${LOCAL_PG_USER:-postgres}
+      POSTGRES_PASSWORD: ${LOCAL_PG_PASSWORD:-postgres}
+      POSTGRES_DB: ${LOCAL_PG_DB:-vahanjankari}
+    ports:
+      - "5432:5432"
+    volumes:
+      - vahanjankari_pg_data:/var/lib/postgresql/data
+      - ./supabase/migrations/0001_initial_schema.sql:/docker-entrypoint-initdb.d/0001_initial_schema.sql:ro
+
+volumes:
+  vahanjankari_pg_data:

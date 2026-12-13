@@ -30,13 +30,11 @@ import {
   adminListPartnerPayments,
   adminListPartnerProfiles,
   adminListPartnerTickets,
-  adminMarkPartnerRegistrationPaymentFailed,
   adminMarkPartnerUnderReview,
   adminReactivatePartner,
   adminRejectPartnerApplication,
   adminRequestPartnerCorrection,
   adminSuspendPartner,
-  adminVerifyPartnerRegistrationPayment,
   replyToPartnerTicket,
   type PartnerActivityLogDoc,
   type PartnerApplicationDoc,
@@ -152,7 +150,6 @@ export function AdminPartnerManager() {
   const [correctionFields, setCorrectionFields] = useState<string[]>([]);
   const [refundStatus, setRefundStatus] = useState<PartnerRefundStatus>('not_applicable');
   const [refundRef, setRefundRef] = useState('');
-  const [paymentFailReason, setPaymentFailReason] = useState('');
   const [suspendReason, setSuspendReason] = useState('');
 
   // Broadcast announcement state
@@ -250,7 +247,6 @@ export function AdminPartnerManager() {
     setCorrectionFields([]);
     setRefundStatus('not_applicable');
     setRefundRef('');
-    setPaymentFailReason('');
     setSuspendReason('');
 
     let active = true;
@@ -370,54 +366,6 @@ export function AdminPartnerManager() {
       paymentStatus: overrides.paymentStatus,
       suspensionReason: overrides.suspensionReason || '',
     });
-  }
-
-  async function handleVerifyPayment(payment: PartnerPaymentDoc) {
-    if (!user || !selectedApp) return;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await adminVerifyPartnerRegistrationPayment(payment, selectedApp, user.uid);
-      const nextStatus =
-        selectedApp.applicationStatus === 'approved' ? 'approved' : 'under_review';
-      await syncSingleToServer(selectedApp, {
-        applicationStatus: nextStatus,
-        accountStatus: selectedProfile?.accountStatus || 'inactive',
-        paymentStatus: 'paid',
-      });
-      setNotice(`Verified ₹${payment.amount} payment (UTR ${payment.transactionId}).`);
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to verify payment.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function handleFailPayment(payment: PartnerPaymentDoc) {
-    if (!user || !selectedApp) return;
-    const reason =
-      paymentFailReason.trim() ||
-      `UTR reference did not match ₹${payment.amount || selectedApp.registrationFee || 255} credit in bank statement.`;
-    setBusy(true);
-    setError('');
-    setNotice('');
-    try {
-      await adminMarkPartnerRegistrationPaymentFailed(payment, selectedApp, user.uid, reason);
-      await syncSingleToServer(selectedApp, {
-        applicationStatus: 'payment_failed',
-        accountStatus: 'inactive',
-        paymentStatus: 'failed',
-      });
-      setNotice(`Marked payment ${payment.paymentId} as failed. Applicant can retry payment.`);
-      setPaymentFailReason('');
-      await loadData();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to mark payment failed.');
-    } finally {
-      setBusy(false);
-    }
   }
 
   async function handleMarkUnderReview() {
@@ -1229,34 +1177,8 @@ export function AdminPartnerManager() {
                         />
                       )}
                       {pay.verificationStatus === 'pending_verification' && (
-                        <div className="space-y-2 pt-1">
-                          <input
-                            type="text"
-                            value={paymentFailReason}
-                            onChange={(e) => setPaymentFailReason(e.target.value)}
-                            placeholder="Optional failure reason (if marking payment failed)"
-                            className="vj-input w-full px-2.5 py-1.5 text-xs"
-                          />
-                          <div className="flex flex-wrap gap-2">
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleVerifyPayment(pay)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700 disabled:opacity-60 cursor-pointer"
-                            >
-                              <CheckCircle2 className="h-3.5 w-3.5" />
-                              Verify ₹{pay.amount} Payment
-                            </button>
-                            <button
-                              type="button"
-                              disabled={busy}
-                              onClick={() => void handleFailPayment(pay)}
-                              className="inline-flex items-center gap-1 rounded-lg bg-red-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-red-700 disabled:opacity-60 cursor-pointer"
-                            >
-                              <XCircle className="h-3.5 w-3.5" />
-                              Mark Failed
-                            </button>
-                          </div>
+                        <div className="pt-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          Verify Cashfree settlement in the <strong>Cashfree Payments</strong> tab before approving this Partner application.
                         </div>
                       )}
                     </div>

@@ -16,7 +16,6 @@ import { SeoHead } from '../components/SeoHead';
 import { CashfreeCheckoutCard } from '../components/CashfreeCheckoutCard';
 import { PageTransition, StatusLabel } from '../components/ui/MotionPrimitives';
 import {
-  buildFirestoreRefFromCashfree,
   downloadReportPdf,
   fetchCashfreeOrderStatus,
   incrementCashfreeReportDownload,
@@ -30,32 +29,24 @@ import {
 import {
   getOrderById,
   getReportById,
-  getUserPayments,
   incrementReportDownload,
-  submitUtrForOrder,
   type OrderDoc,
   type ReportDoc,
 } from '../lib/firestoreService';
 
 function getCashfreePurposeForOrder(serviceType: OrderDoc['serviceType']): CashfreePurposeDto {
   if (serviceType === 'vehicle') return 'rc_report';
-  if (serviceType === 'dl') return 'dl_report';
-  if (serviceType === 'echallan') return 'echallan_report';
-  return 'fastag_payment';
+  return 'dl_report';
 }
 
 function getServiceLabel(serviceType: OrderDoc['serviceType']): string {
   if (serviceType === 'vehicle') return 'RC Download';
-  if (serviceType === 'dl') return 'DL Download';
-  if (serviceType === 'echallan') return 'eChallan PDF Report';
-  return 'FASTag Check';
+  return 'DL Download';
 }
 
 function getServiceRoute(serviceType: OrderDoc['serviceType']): string {
   if (serviceType === 'vehicle') return '/vehicle-check';
-  if (serviceType === 'dl') return '/driving-licence';
-  if (serviceType === 'echallan') return '/echallan';
-  return '/fastag';
+  return '/driving-licence';
 }
 
 interface UnifiedUnlockedReport {
@@ -220,51 +211,24 @@ export function PaymentOrderPage() {
       setCashfreeTx(cfTx);
       if (!order || !user) return;
 
-      // Sync Firestore ledger entry in parallel if still awaiting_payment
       const syncPromise = (async () => {
-        if (order.status !== 'awaiting_payment') return;
         setSyncingFirestore(true);
         try {
-          const refCode = buildFirestoreRefFromCashfree(cfOrder, cfTx);
-          const firestorePaymentId = `CFPAY-${cfOrder.cashfreeOrderId}`.slice(0, 48);
-          const existingPayments = await getUserPayments(order.userId);
-
-          const alreadySubmitted = existingPayments.find(
-            (p) => p.orderId === order.orderId && p.utr.toUpperCase() === refCode,
-          );
-
-          if (!alreadySubmitted) {
-            await submitUtrForOrder({
-              order,
-              paymentId: firestorePaymentId,
-              utr: refCode,
-              upiIdUsed: `cashfree-${cfOrder.environment.toLowerCase()}`,
-              screenshotUrl: '',
-              actorEmail: user.email || user.uid,
-              existingPayments,
-            });
-          }
-
           const syncRes = await markCashfreeFirestoreSynced(order.orderId, {
             cashfreeOrderId: cfOrder.cashfreeOrderId,
-            firestorePaymentId: alreadySubmitted?.paymentId || firestorePaymentId,
+            firestorePaymentId: cfTx?.cfPaymentId || cfOrder.cashfreeOrderId,
           }).catch(() => null);
 
           if (syncRes?.order) {
             setCashfreeOrder(syncRes.order);
           }
 
-          setOrder((prev) =>
-            prev
-              ? {
-                  ...prev,
-                  utr: refCode,
-                  status: 'payment_pending',
-                }
-              : prev,
-          );
+          const refreshed = await getOrderById(order.orderId).catch(() => null);
+          if (refreshed) {
+            setOrder(refreshed);
+          }
         } catch {
-          // Do not block instant report unlock if background Firestore sync hits a transient error
+          // Do not block instant report unlock if background refresh hits a transient error
         } finally {
           setSyncingFirestore(false);
         }
@@ -625,18 +589,7 @@ export function PaymentOrderPage() {
           'providerPdfUrl',
           'providerRequestId',
           'providerCharged',
-          'challansJson',
         ]);
-
-        let unlockedChallans: Array<Record<string, unknown>> = [];
-        if (report.serviceType === 'echallan' && typeof report.reportData.challansJson === 'string') {
-          try {
-            const parsed = JSON.parse(report.reportData.challansJson);
-            if (Array.isArray(parsed)) unlockedChallans = parsed as Array<Record<string, unknown>>;
-          } catch {
-            unlockedChallans = [];
-          }
-        }
 
         return (
           <div className="space-y-6">
@@ -708,82 +661,11 @@ export function PaymentOrderPage() {
                   ))}
               </dl>
 
-              {/* Unlocked Multi-Challan Breakdown Table */}
-              {report.serviceType === 'echallan' && unlockedChallans.length > 0 && (
-                <div className="border-t border-slate-200 dark:border-slate-800">
-                  <div className="px-6 py-3.5 bg-slate-50 dark:bg-slate-800/60 text-xs font-bold text-navy-950 dark:text-white">
-                    Complete Unlocked eChallan Details ({unlockedChallans.length})
-                  </div>
-                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {unlockedChallans.map((ch, idx) => {
-                      const chPdf =
-                        typeof ch.officialPdfUrl === 'string' && /^https:\/\//i.test(ch.officialPdfUrl)
-                          ? ch.officialPdfUrl
-                          : '';
-                      return (
-                        <div key={`${String(ch.challanNumber || idx)}-${idx}`} className="p-6 space-y-2 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="font-mono font-bold text-sm text-navy-950 dark:text-white">
-                              #{idx + 1} · {String(ch.challanNumber || 'Not Available')}
-                            </div>
-                            <div className="flex items-center gap-3">
-                              <span className="font-mono font-bold text-sm text-amber-700 dark:text-amber-400 tabular-nums">
-                                ₹{Number(ch.amount || 0).toLocaleString('en-IN')}
-                              </span>
-                              <span className="font-semibold text-navy-900 dark:text-sky-400">
-                                {String(ch.status || 'Pending')}
-                              </span>
-                            </div>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-600 dark:text-slate-300">
-                            <div>
-                              <span className="text-slate-400">Date:</span> {String(ch.challanDate || 'Not Available')}
-                            </div>
-                            <div>
-                              <span className="text-slate-400">Violator / Owner:</span>{' '}
-                              {String(ch.violatorName || 'Not Available')}
-                            </div>
-                            <div className="sm:col-span-2">
-                              <span className="text-slate-400">Offense:</span> {String(ch.offense || 'Not Available')}
-                            </div>
-                            <div>
-                              <span className="text-slate-400">Location / State:</span>{' '}
-                              {String(ch.location || 'Not Available')} ({String(ch.state || 'IN')})
-                            </div>
-                            <div>
-                              <span className="text-slate-400">Authority / Court:</span>{' '}
-                              {String(ch.rtoOrAuthority || 'Not Available')} · {String(ch.courtName || 'N/A')}
-                            </div>
-                          </div>
-                          {chPdf && (
-                            <div className="pt-1">
-                              <a
-                                href={chPdf}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400 hover:underline"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
-                                Download Official Challan PDF
-                              </a>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-
               <div className="px-6 py-4 bg-slate-50 dark:bg-slate-800/70 border-t border-slate-200 dark:border-slate-800 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 <strong className="text-navy-950 dark:text-white">
-                  {report.serviceType === 'echallan'
-                    ? 'Informational Report Only — Not a Challan Payment Receipt:'
-                    : `${t.common.thirdPartyNoticeTitle}:`}
+                  {t.common.thirdPartyNoticeTitle}:
                 </strong>{' '}
-                {report.serviceType === 'echallan'
-                  ? 'Your VahanJankari service fee covers eChallan record lookup and PDF reporting only. It does NOT pay any government traffic fine. Always settle pending fines only on official Parivahan / State Traffic Police portals.'
-                  : t.common.thirdPartyNoticeBody}
+                {t.common.thirdPartyNoticeBody}
               </div>
             </div>
           </div>

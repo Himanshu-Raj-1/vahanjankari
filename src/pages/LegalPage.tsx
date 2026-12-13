@@ -34,11 +34,11 @@ const LEGAL_DOCS: Record<
     sections: [
       {
         heading: 'Data Minimization',
-        body: 'We store only the minimum personal information necessary to authenticate your account (verified email or Google account), link your report orders, verify UPI UTR references, and make your purchased PDF reports available in your dashboard.',
+        body: 'We store only the minimum personal information necessary to authenticate your account, link your report orders, verify Cashfree payment transactions, and make your purchased PDF reports available in your dashboard.',
       },
       {
         heading: 'Access Isolation',
-        body: 'User profiles, order history, payment references, and unlocked reports are isolated via strict Firestore security rules so only the owning user and verified portal administrators can access them.',
+        body: 'User profiles, order history, payment references, and unlocked reports are isolated via strict Supabase PostgreSQL Row Level Security (RLS) policies and server-side JWT checks so only the owning user and verified portal administrators can access them.',
       },
       {
         heading: 'Retention & User Deletion',
@@ -55,8 +55,8 @@ const LEGAL_DOCS: Record<
         body: 'Users agree to look up vehicle registration and driving licence records strictly for lawful purposes such as used vehicle inspection, fleet compliance, insurance renewal review, or personal record checks.',
       },
       {
-        heading: 'Manual UPI Verification Process',
-        body: 'Paid reports are unlocked strictly after manual verification of the UPI credit against the submitted UTR reference. Submitting a false, duplicate, or unverifiable UTR may result in order rejection or account suspension.',
+        heading: 'Server-Side Payment Verification',
+        body: 'Paid reports are unlocked strictly after server-side confirmation of a successful Cashfree payment (PAID / SUCCESS) matching the exact server-computed order amount.',
       },
       {
         heading: 'No Guarantee of Upstream Availability',

@@ -32,8 +32,6 @@ export function Navbar() {
   const navLinks = [
     { to: '/vehicle-check', label: t.nav.vehicleCheck },
     { to: '/driving-licence', label: t.nav.dlCheck },
-    { to: '/echallan', label: 'eChallan' },
-    { to: '/fastag', label: 'FASTag' },
     { to: partnerTarget, label: isApprovedPartner ? 'Partner Panel' : 'Partner' },
     ...(user ? [{ to: '/dashboard', label: t.nav.dashboard }] : []),
     ...(isAdmin ? [{ to: '/admin', label: t.nav.admin }] : []),

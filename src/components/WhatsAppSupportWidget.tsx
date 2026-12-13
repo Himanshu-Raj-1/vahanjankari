@@ -23,14 +23,14 @@ function WhatsAppIcon({ className = 'w-5 h-5' }: { className?: string }) {
 const QUICK_TOPICS_EN = [
   'Need help with RC Download',
   'Need help with DL Download',
-  'UPI Payment / UTR verification status',
+  'Cashfree payment verification status',
   'PDF report download issue',
 ];
 
 const QUICK_TOPICS_HI = [
   'RC डाउनलोड में मदद चाहिए',
   'DL डाउनलोड में मदद चाहिए',
-  'UPI पेमेंट / UTR वेरिफिकेशन स्टेटस',
+  'Cashfree पेमेंट वेरिफिकेशन स्टेटस',
   'PDF रिपोर्ट डाउनलोड समस्या',
 ];
 
@@ -92,8 +92,8 @@ export function WhatsAppSupportWidget() {
             <div className="p-4 space-y-3.5 bg-[#F8FAFC] dark:bg-slate-950/60">
               <div className="bg-white dark:bg-slate-900 border border-[#E2E8F0] dark:border-slate-800 rounded-xl p-3 text-xs text-[#172033] dark:text-slate-300 leading-relaxed">
                 {language === 'hi'
-                  ? 'नमस्ते! RC डाउनलोड, DL डाउनलोड या UPI UTR वेरिफिकेशन से जुड़ी किसी भी मदद के लिए नीचे टॉपिक चुनें या संदेश लिखें।'
-                  : 'Hello! Need help with RC Download, DL Download, FASTag, or UPI UTR verification? Pick a topic or write your query below.'}
+                  ? 'नमस्ते! RC डाउनलोड, DL डाउनलोड या Cashfree पेमेंट वेरिफिकेशन से जुड़ी किसी भी मदद के लिए नीचे टॉपिक चुनें या संदेश लिखें।'
+                  : 'Hello! Need help with RC Download, DL Download, or Cashfree payment verification? Pick a topic or write your query below.'}
               </div>
 
               <div className="flex flex-wrap gap-1.5">

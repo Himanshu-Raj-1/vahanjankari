@@ -1,9 +1,24 @@
+# Dependencies
 node_modules/
-build/
+
+# Build outputs
 dist/
+dist-server/
+build/
 coverage/
-.DS_Store
-*.log
-.env*
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
 !.env.example
+*.pem
+*.key
+
+# Local/temporary files & archives
+.data/
 uploads/
+*.log
+*.zip
+.DS_Store
+Thumbs.db
+public/downloads/*.zip

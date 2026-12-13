@@ -1,11 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  EmailAuthProvider,
-  reauthenticateWithCredential,
-  updatePassword,
-} from 'firebase/auth';
-import {
   AlertCircle,
   ArrowRight,
   Bell,
@@ -27,7 +22,7 @@ import {
   Upload,
   User as UserIcon,
 } from 'lucide-react';
-import { auth } from '../lib/firebase';
+import { isSupabaseBrowserConfigured, signInWithEmailPassword, supabase } from '../lib/supabase';
 import { usePortal } from '../context/PortalContext';
 import {
   createOrderDoc,
@@ -53,7 +48,6 @@ import {
   markPartnerNotificationRead,
   replyToPartnerTicket,
   updatePartnerProfileContact,
-  writePartnerActivityLog,
   type PartnerNotificationDoc,
   type PartnerPaymentDoc,
   type PartnerProfileDoc,
@@ -173,15 +167,6 @@ export function PartnerRcServiceView({
         mode: validated.mode || portalMode,
         accountRole: validated.accountRole || 'partner',
         partnerId: validated.partnerId || partnerProfile.partnerId,
-      });
-
-      await writePartnerActivityLog({
-        userId: user.uid,
-        partnerId: partnerProfile.partnerId,
-        actorUid: user.uid,
-        actorRole: 'partner',
-        action: 'PARTNER_RC_ORDER_CREATED',
-        details: `Created Partner RC Download order ${order.orderId} for ${preview.registrationNumber} at ₹${orderAmount}.`,
       });
 
       await onOrderCreated();
@@ -394,15 +379,6 @@ export function PartnerDlServiceView({
         mode: validated.mode || portalMode,
         accountRole: validated.accountRole || 'partner',
         partnerId: validated.partnerId || partnerProfile.partnerId,
-      });
-
-      await writePartnerActivityLog({
-        userId: user.uid,
-        partnerId: partnerProfile.partnerId,
-        actorUid: user.uid,
-        actorRole: 'partner',
-        action: 'PARTNER_DL_ORDER_CREATED',
-        details: `Created Partner DL Download order ${order.orderId} for ${preview.licenceNumber} at ₹${orderAmount}.`,
       });
 
       await onOrderCreated();
@@ -1070,16 +1046,15 @@ export function PartnerProfileView({
       setErr('New password and confirmation do not match.');
       return;
     }
-    const current = auth.currentUser;
-    if (!current || !current.email) {
-      setErr('Password change is only available for email/password accounts.');
+    if (!isSupabaseBrowserConfigured || !supabase || !partnerProfile.email) {
+      setErr('Password change requires an active Supabase Auth email/password session.');
       return;
     }
     setSavingPw(true);
     try {
-      const cred = EmailAuthProvider.credential(current.email, currentPw);
-      await reauthenticateWithCredential(current, cred);
-      await updatePassword(current, newPw);
+      await signInWithEmailPassword(partnerProfile.email, currentPw);
+      const { error: updateErr } = await supabase.auth.updateUser({ password: newPw });
+      if (updateErr) throw updateErr;
       setCurrentPw('');
       setNewPw('');
       setConfirmPw('');

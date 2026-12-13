@@ -15,7 +15,6 @@ import {
   ShoppingBag,
   Trash2,
   User,
-  Zap,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import { SeoHead } from '../components/SeoHead';
@@ -26,8 +25,6 @@ import {
   type SemanticTone,
 } from '../components/ui/MotionPrimitives';
 import {
-  checkBbpsStatus,
-  downloadBbpsReceiptPdf,
   downloadReportPdf,
   fetchMyCashfreeUnlockedReports,
   incrementCashfreeReportDownload,
@@ -36,7 +33,6 @@ import {
 import {
   createSupportTicket,
   deleteSearchHistoryEntry,
-  getUserBbpsTransactions,
   getUserOrders,
   getUserPayments,
   getUserReports,
@@ -44,7 +40,6 @@ import {
   getUserSupportTickets,
   incrementReportDownload,
   updateOwnUserProfile,
-  type BbpsTransactionDoc,
   type OrderDoc,
   type PaymentDoc,
   type ReportDoc,
@@ -52,19 +47,15 @@ import {
   type SupportTicketDoc,
 } from '../lib/firestoreService';
 
-type DashTab = 'orders' | 'bbps' | 'reports' | 'payments' | 'history' | 'profile' | 'support';
+type DashTab = 'orders' | 'reports' | 'payments' | 'history' | 'profile' | 'support';
 
 function formatServiceLabel(serviceType: OrderDoc['serviceType']): string {
   if (serviceType === 'vehicle') return 'RC Download';
-  if (serviceType === 'dl') return 'DL Download';
-  if (serviceType === 'echallan') return 'eChallan Check';
-  return 'FASTag Check';
+  return 'DL Download';
 }
 
 function getSearchAgainUrl(serviceType: SearchHistoryDoc['serviceType'], queryNumber: string): string {
   if (serviceType === 'vehicle') return `/vehicle-check?reg=${encodeURIComponent(queryNumber)}`;
-  if (serviceType === 'echallan') return `/echallan?reg=${encodeURIComponent(queryNumber)}`;
-  if (serviceType === 'fastag') return `/fastag?reg=${encodeURIComponent(queryNumber)}`;
   return '/driving-licence';
 }
 
@@ -86,7 +77,7 @@ function formatTs(ts: { toDate: () => Date } | null | undefined): string {
 interface DashboardReportItem {
   reportId: string;
   orderId: string;
-  serviceType: 'vehicle' | 'dl' | 'echallan' | 'fastag';
+  serviceType: 'vehicle' | 'dl';
   queryNumber: string;
   mode: 'demo' | 'production';
   reportData: Record<string, unknown>;
@@ -116,7 +107,7 @@ function getOrderStatusTone(status: string): SemanticTone {
 }
 
 export function UserDashboardPage() {
-  const { user, profile, authReady, t, language, setLanguage, openAuthModal, refreshProfile, portalSettings } =
+  const { user, profile, authReady, t, language, setLanguage, openAuthModal, refreshProfile } =
     usePortal();
 
   const [tab, setTab] = useState<DashTab>('orders');
@@ -125,14 +116,11 @@ export function UserDashboardPage() {
   const [searchQuery, setSearchQuery] = useState('');
 
   const [orders, setOrders] = useState<OrderDoc[]>([]);
-  const [bbpsTxs, setBbpsTxs] = useState<BbpsTransactionDoc[]>([]);
   const [reports, setReports] = useState<DashboardReportItem[]>([]);
   const [payments, setPayments] = useState<PaymentDoc[]>([]);
   const [history, setHistory] = useState<SearchHistoryDoc[]>([]);
   const [tickets, setTickets] = useState<SupportTicketDoc[]>([]);
   const [downloadingId, setDownloadingId] = useState('');
-  const [checkingBbpsId, setCheckingBbpsId] = useState('');
-  const [bbpsLiveStatus, setBbpsLiveStatus] = useState<Record<string, { status: string; message: string }>>({});
 
   const [profileName, setProfileName] = useState('');
   const [profilePhone, setProfilePhone] = useState('');
@@ -151,9 +139,8 @@ export function UserDashboardPage() {
     setLoading(true);
     setError('');
     try {
-      const [ord, bbps, firestoreRep, neonRepRes, pay, hist, tkts] = await Promise.all([
+      const [ord, firestoreRep, neonRepRes, pay, hist, tkts] = await Promise.all([
         getUserOrders(user.uid),
-        getUserBbpsTransactions(user.uid).catch(() => [] as BbpsTransactionDoc[]),
         getUserReports(user.uid).catch(() => [] as ReportDoc[]),
         fetchMyCashfreeUnlockedReports().catch(() => ({
           ok: false,
@@ -198,7 +185,6 @@ export function UserDashboardPage() {
       );
 
       setOrders(ord);
-      setBbpsTxs(bbps);
       setReports(mergedReports);
       setPayments(pay);
       setHistory(hist);
@@ -344,7 +330,7 @@ export function UserDashboardPage() {
           <h1 className="text-xl font-bold text-navy-900 dark:text-white">{t.dashboard.title}</h1>
           <p className="text-sm text-[#64748B] dark:text-slate-400 leading-relaxed">
             Sign in with Email &amp; Password or Google to view your RC &amp; DL download orders,
-            FASTag &amp; eChallan receipts, UPI payment status, and downloadable PDF reports.
+            Cashfree payment status, and downloadable PDF reports.
           </p>
           <button
             type="button"
@@ -360,7 +346,6 @@ export function UserDashboardPage() {
 
   const tabs: Array<{ id: DashTab; label: string; count?: number; icon: React.ReactNode }> = [
     { id: 'orders', label: t.dashboard.tabs.orders, count: orders.length, icon: <ShoppingBag className="w-4 h-4" /> },
-    { id: 'bbps', label: 'FASTag & eChallan', count: bbpsTxs.length, icon: <Zap className="w-4 h-4" /> },
     { id: 'reports', label: t.dashboard.tabs.reports, count: reports.length, icon: <FileText className="w-4 h-4" /> },
     { id: 'payments', label: t.dashboard.tabs.payments, count: payments.length, icon: <CreditCard className="w-4 h-4" /> },
     { id: 'history', label: t.dashboard.tabs.history, count: history.length, icon: <History className="w-4 h-4" /> },
@@ -404,10 +389,10 @@ export function UserDashboardPage() {
                 New RC Check
               </Link>
               <Link
-                to="/fastag"
+                to="/driving-licence"
                 className="btn-press px-3 py-2 text-xs font-semibold text-center text-navy-900 dark:text-slate-100 bg-navy-50 dark:bg-slate-800 hover:bg-navy-100 dark:hover:bg-slate-700 rounded-lg whitespace-nowrap"
               >
-                FASTag
+                New DL Check
               </Link>
             </div>
           </div>
@@ -505,9 +490,9 @@ export function UserDashboardPage() {
               </div>
             </div>
             <div className="surface-card rounded-2xl p-5">
-              <div className="text-xs font-medium text-[#64748B] dark:text-slate-400">FASTag &amp; eChallan</div>
+              <div className="text-xs font-medium text-[#64748B] dark:text-slate-400">Search History</div>
               <div className="text-2xl font-extrabold text-navy-900 dark:text-white tabular-nums mt-1.5 font-display">
-                {bbpsTxs.length}
+                {history.length}
               </div>
             </div>
           </div>
@@ -544,161 +529,6 @@ export function UserDashboardPage() {
             </div>
           ) : (
             <>
-              {/* FASTAG & ECHALLAN BBPS TAB */}
-              {tab === 'bbps' && (
-                <div className="surface-card rounded-2xl overflow-hidden">
-                  {bbpsTxs.length === 0 ? (
-                    <div className="p-12 text-center space-y-4">
-                      <div className="w-11 h-11 rounded-xl bg-navy-50 dark:bg-slate-800 text-royal-600 dark:text-blue-400 inline-flex items-center justify-center mx-auto">
-                        <Zap className="w-5 h-5" />
-                      </div>
-                      <div className="space-y-1">
-                        <p className="text-sm font-bold text-navy-900 dark:text-white">
-                          No FASTag or eChallan transactions yet
-                        </p>
-                        <p className="text-xs text-[#64748B] dark:text-slate-400">
-                          Recharge your FASTag with ₹{portalSettings.fastagPaymentFee} service fee or check eChallans for FREE (PDF Report: ₹{portalSettings.echallanReportPrice ?? 10}).
-                        </p>
-                      </div>
-                      <div className="flex flex-wrap justify-center gap-3 pt-1">
-                        <Link
-                          to="/fastag"
-                          className="btn-press px-4 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-xl"
-                        >
-                          FASTag Recharge (₹{portalSettings.fastagPaymentFee} fee)
-                        </Link>
-                        <Link
-                          to="/echallan"
-                          className="btn-press px-4 py-2 text-xs font-semibold text-navy-900 dark:text-slate-100 bg-navy-50 dark:bg-slate-800 hover:bg-navy-100 dark:hover:bg-slate-700 rounded-xl"
-                        >
-                          eChallan Check (Free · ₹{portalSettings.echallanReportPrice ?? 10} Report)
-                        </Link>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="divide-y divide-[#E2E8F0] dark:divide-slate-800">
-                      {bbpsTxs.map((tx) => {
-                        const live = bbpsLiveStatus[tx.txId];
-                        const origBill = tx.original_bill_amount ?? tx.billAmount;
-                        const payFee = tx.payment_service_fee ?? tx.serviceFee;
-                        const fetchFee = tx.fetching_fee || 0;
-                        const finalPaid = tx.final_payable_amount ?? tx.totalPayable;
-                        return (
-                          <div
-                            key={tx.txId}
-                            className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs hover:bg-[#F8FAFC] dark:hover:bg-slate-800/30 transition-colors"
-                          >
-                            <div className="space-y-1.5 min-w-0">
-                              <div className="font-mono text-[#64748B] dark:text-slate-400">
-                                {tx.txId} {tx.kwikOrderId ? `· VahanJankari Order: ${tx.kwikOrderId}` : ''} · {formatTs(tx.createdAt)}
-                              </div>
-                              <div className="font-bold text-navy-900 dark:text-white text-sm">
-                                {tx.serviceCategory === 'fastag' ? 'FASTag Recharge' : 'eChallan BBPS'} · {tx.billerName} (OPID: {tx.opid})
-                              </div>
-                              <div className="font-mono text-[#172033] dark:text-slate-300 tabular-nums">
-                                Vehicle / Consumer: {tx.customerNumber} · Bill: ₹{origBill} + Payment Fee: ₹{payFee} = ₹{finalPaid}
-                                {fetchFee > 0 ? ` (Fetching Fee ₹${fetchFee} paid separately)` : ''}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-4 pt-0.5 text-[#64748B] dark:text-slate-400">
-                                <span>
-                                  Portal: <strong className="capitalize text-navy-900 dark:text-slate-200">{tx.portalPaymentStatus.replace(/_/g, ' ')}</strong>
-                                </span>
-                                {tx.fee_status && (
-                                  <span>
-                                    Fee Status: <strong className="capitalize text-navy-900 dark:text-slate-200">{tx.fee_status.replace(/_/g, ' ')}</strong>
-                                  </span>
-                                )}
-                                <StatusLabel tone={getOrderStatusTone(tx.providerStatus)} label={tx.providerStatus} />
-                                {tx.providerTxId && <span className="font-mono">TxID: {tx.providerTxId}</span>}
-                                {tx.refundReference && (
-                                  <span className="font-mono text-amber-700 dark:text-amber-400">
-                                    Refund Ref: {tx.refundReference}
-                                  </span>
-                                )}
-                              </div>
-                              {live && (
-                                <div className="font-mono text-royal-600 dark:text-blue-300 pt-1">
-                                  Live VahanJankari Status: <strong>{live.status}</strong> — {live.message}
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2 shrink-0">
-                              {tx.providerStatus === 'PENDING' && tx.kwikOrderId && (
-                                <button
-                                  type="button"
-                                  disabled={checkingBbpsId === tx.txId}
-                                  onClick={async () => {
-                                    setCheckingBbpsId(tx.txId);
-                                    setError('');
-                                    try {
-                                      const res = await checkBbpsStatus({
-                                        serviceCategory: tx.serviceCategory,
-                                        orderId: tx.kwikOrderId,
-                                      });
-                                      setBbpsLiveStatus((prev) => ({
-                                        ...prev,
-                                        [tx.txId]: { status: res.providerStatus, message: res.message },
-                                      }));
-                                    } catch (err) {
-                                      setError(err instanceof Error ? err.message : 'Status check failed.');
-                                    } finally {
-                                      setCheckingBbpsId('');
-                                    }
-                                  }}
-                                  className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-navy-900 dark:text-slate-200 bg-navy-50 dark:bg-slate-800 hover:bg-navy-100 dark:hover:bg-slate-700 border border-[#E2E8F0] dark:border-slate-700 rounded-xl whitespace-nowrap"
-                                >
-                                  <RefreshCw className={`w-3.5 h-3.5 ${checkingBbpsId === tx.txId ? 'animate-spin' : ''}`} />
-                                  <span>Verify Status</span>
-                                </button>
-                              )}
-                              {tx.providerStatus === 'SUCCESS' && tx.kwikOrderId && (
-                                <button
-                                  type="button"
-                                  disabled={downloadingId === tx.txId}
-                                  onClick={async () => {
-                                    setDownloadingId(tx.txId);
-                                    setError('');
-                                    try {
-                                      await downloadBbpsReceiptPdf({
-                                        txId: tx.txId,
-                                        kwikOrderId: tx.kwikOrderId,
-                                        serviceCategory: tx.serviceCategory,
-                                        billerName: tx.billerName,
-                                        opid: tx.opid,
-                                        customerNumber: tx.customerNumber,
-                                        customerName: tx.customerName,
-                                        billAmount: tx.original_bill_amount ?? tx.billAmount,
-                                        serviceFee: tx.payment_service_fee ?? tx.serviceFee,
-                                        fetchingFee: tx.fetching_fee || 0,
-                                        providerStatus: 'SUCCESS',
-                                        providerTxId: tx.providerTxId,
-                                        operatorRef: tx.operatorRef,
-                                        bbpsRefId: tx.bbpsRefId,
-                                        utr: tx.utr,
-                                        environment: tx.environment,
-                                        completedAtIso: tx.updatedAt?.toDate().toISOString(),
-                                      });
-                                    } catch (err) {
-                                      setError(err instanceof Error ? err.message : 'PDF receipt download failed.');
-                                    } finally {
-                                      setDownloadingId('');
-                                    }
-                                  }}
-                                  className="btn-press inline-flex items-center gap-1.5 px-3.5 py-2 font-semibold text-white bg-emerald-700 hover:bg-emerald-800 disabled:opacity-60 rounded-xl whitespace-nowrap"
-                                >
-                                  <Download className="w-3.5 h-3.5" />
-                                  <span>{downloadingId === tx.txId ? 'Downloading...' : 'PDF Receipt'}</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
               {/* ORDERS TAB */}
               {tab === 'orders' && (
                 <div className="surface-card rounded-2xl overflow-hidden">

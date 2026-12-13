@@ -1,10 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-} from 'firebase/auth';
-import {
   AlertCircle,
   ArrowRight,
   Building2,
@@ -16,7 +12,11 @@ import {
   Mail,
   ShieldCheck,
 } from 'lucide-react';
-import { auth, signInWithGoogleFast } from '../lib/firebase';
+import {
+  sendPasswordReset,
+  signInWithEmailPassword,
+  signInWithGoogleOAuth,
+} from '../lib/supabase';
 import { resolvePartnerLoginEmailApi } from '../lib/apiClient';
 import { getPartnerApplication, getPartnerProfile } from '../lib/partnerFirestoreService';
 import { usePortal } from '../context/PortalContext';
@@ -79,7 +79,7 @@ export function PartnerLoginPage() {
     try {
       const email = await resolveLoginEmail(identifier);
       if (resetMode) {
-        await sendPasswordResetEmail(auth, email);
+        await sendPasswordReset(email);
         setInfo(`Password reset link sent to ${email}. Check your inbox and spam folder.`);
         setResetMode(false);
         return;
@@ -87,27 +87,17 @@ export function PartnerLoginPage() {
       if (!password) {
         throw new Error('Please enter your password.');
       }
-      const cred = await signInWithEmailAndPassword(auth, email, password);
-      if (!cred.user.emailVerified) {
+      const signedInUser = await signInWithEmailPassword(email, password);
+      if (!signedInUser.emailVerified) {
         setError(
           'Your email is not verified yet. Please click the verification link sent to your email inbox, then sign in again.',
         );
         return;
       }
-      await routeAfterAuth(cred.user.uid);
+      await routeAfterAuth(signedInUser.uid);
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
       const msg = err instanceof Error ? err.message : 'Unable to sign in.';
-      if (code === 'auth/operation-not-allowed' || msg.includes('auth/operation-not-allowed')) {
-        setError(
-          'Email/Password login is disabled on Firebase project "sapient-marker-78gvj". Enable Email/Password for this project in Firebase Console, or use Google Sign-In below.',
-        );
-      } else if (
-        code === 'auth/invalid-credential' ||
-        code === 'auth/wrong-password' ||
-        msg.includes('auth/invalid-credential') ||
-        msg.includes('auth/wrong-password')
-      ) {
+      if (/invalid login credentials|invalid email or password/i.test(msg)) {
         setError('Invalid email/mobile or password. Please check your credentials and try again.');
       } else {
         setError(msg);
@@ -122,18 +112,9 @@ export function PartnerLoginPage() {
     setInfo('');
     setLoading(true);
     try {
-      const signedInUser = await signInWithGoogleFast(25000);
-      await routeAfterAuth(signedInUser.uid);
+      await signInWithGoogleOAuth();
     } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (
-        code !== 'auth/popup-closed-by-user' &&
-        code !== 'auth/popup-cancelled-by-app' &&
-        code !== 'auth/cancelled-popup-request'
-      ) {
-        setError(err instanceof Error ? err.message : 'Google sign-in failed.');
-      }
-    } finally {
+      setError(err instanceof Error ? err.message : 'Google sign-in failed.');
       setLoading(false);
     }
   }

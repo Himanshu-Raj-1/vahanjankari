@@ -22,9 +22,6 @@ export function UtilityBar() {
 export function Footer() {
   const { user, language, setLanguage, theme, toggleTheme, portalSettings, t } = usePortal();
   const cleanPhoneDigits = portalSettings.supportPhone.replace(/\D/g, '').slice(-10) || '9110179556';
-  const fastagFee = portalSettings.fastagPaymentFee ?? 0;
-  const echallanFetchFee = portalSettings.echallanFetchingFee ?? 0;
-  const echallanReportPrice = portalSettings.echallanReportPrice ?? 10;
   const partnerRegFee = portalSettings.partnerRegistrationFee ?? 255;
 
   return (
@@ -89,24 +86,6 @@ export function Footer() {
               <li>
                 <Link to="/driving-licence" className="hover:text-white transition-colors">
                   {t.nav.dlCheck}
-                </Link>
-              </li>
-              <li>
-                <Link to="/echallan" className="hover:text-white transition-colors">
-                  {language === 'hi'
-                    ? echallanFetchFee === 0
-                      ? `eChallan जांच (मुफ़्त · रिपोर्ट ₹${echallanReportPrice})`
-                      : `eChallan जांच (₹${echallanFetchFee} फेचिंग)`
-                    : echallanFetchFee === 0
-                      ? `eChallan Check (Free · ₹${echallanReportPrice} Report)`
-                      : `eChallan Check (₹${echallanFetchFee} Fetch)`}
-                </Link>
-              </li>
-              <li>
-                <Link to="/fastag" className="hover:text-white transition-colors">
-                  {language === 'hi'
-                    ? `FASTag रिचार्ज (₹${fastagFee} शुल्क)`
-                    : `FASTag Recharge (₹${fastagFee} Fee)`}
                 </Link>
               </li>
               <li>

@@ -1,6 +1,11 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { onAuthStateChanged, signOut, type User } from 'firebase/auth';
-import { auth } from '../lib/firebase';
+import {
+  isPrimaryAdminUser,
+  mapSupabaseUser,
+  signOutSupabase,
+  supabase,
+  type AppAuthUser,
+} from '../lib/supabase';
 import {
   DEFAULT_PORTAL_SETTINGS,
   ensureUserProfile,
@@ -39,7 +44,7 @@ interface AuthModalRequest {
 }
 
 interface PortalContextValue {
-  user: User | null;
+  user: AppAuthUser | null;
   profile: UserProfileDoc | null;
   partnerApplication: PartnerApplicationDoc | null;
   partnerProfile: PartnerProfileDoc | null;
@@ -73,7 +78,7 @@ interface PortalContextValue {
 const PortalContext = createContext<PortalContextValue | null>(null);
 
 export function PortalProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUser] = useState<AppAuthUser | null>(null);
   const [profile, setProfile] = useState<UserProfileDoc | null>(null);
   const [partnerApplication, setPartnerApplication] = useState<PartnerApplicationDoc | null>(null);
   const [partnerProfile, setPartnerProfile] = useState<PartnerProfileDoc | null>(null);
@@ -166,8 +171,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       return clean;
     };
 
-    const serverFees = healthRes?.serviceFees;
-    const normalizedFirestore: PortalSettingsDoc = {
+    const normalizedSettings: PortalSettingsDoc = {
       ...DEFAULT_PORTAL_SETTINGS,
       ...firestoreSettings,
       partnerReportPrice:
@@ -179,28 +183,6 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         firestoreSettings.partnerRegistrationFee !== 249
           ? firestoreSettings.partnerRegistrationFee
           : healthRes?.partnerRegistrationFee ?? DEFAULT_PORTAL_SETTINGS.partnerRegistrationFee,
-      fastagFetchingFee:
-        typeof firestoreSettings.fastagFetchingFee === 'number'
-          ? firestoreSettings.fastagFetchingFee
-          : serverFees?.fastagFetchingFee ?? DEFAULT_PORTAL_SETTINGS.fastagFetchingFee,
-      fastagPaymentFee:
-        typeof firestoreSettings.fastagPaymentFee === 'number'
-          ? firestoreSettings.fastagPaymentFee
-          : serverFees?.fastagPaymentFee ?? DEFAULT_PORTAL_SETTINGS.fastagPaymentFee,
-      echallanFetchingFee:
-        typeof firestoreSettings.echallanFetchingFee === 'number'
-          ? firestoreSettings.echallanFetchingFee
-          : serverFees?.echallanFetchingFee ?? DEFAULT_PORTAL_SETTINGS.echallanFetchingFee,
-      echallanPaymentFee:
-        typeof firestoreSettings.echallanPaymentFee === 'number'
-          ? firestoreSettings.echallanPaymentFee
-          : serverFees?.echallanPaymentFee ?? DEFAULT_PORTAL_SETTINGS.echallanPaymentFee,
-      echallanReportPrice:
-        typeof firestoreSettings.echallanReportPrice === 'number'
-          ? firestoreSettings.echallanReportPrice
-          : serverFees?.echallanReportPrice ??
-            healthRes?.echallanReportPrice ??
-            DEFAULT_PORTAL_SETTINGS.echallanReportPrice,
       qrImageUrl: firestoreSettings.qrImageUrl?.trim() || DEFAULT_PORTAL_SETTINGS.qrImageUrl,
       supportEmail: normalizeSupportEmail(firestoreSettings.supportEmail),
       supportPhone: normalizeSupportPhone(firestoreSettings.supportPhone),
@@ -211,7 +193,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
       const hasCustomSettings = firestoreSettings.updatedBy !== 'system';
       setPortalSettings(
         hasCustomSettings
-          ? normalizedFirestore
+          ? normalizedSettings
           : {
               ...DEFAULT_PORTAL_SETTINGS,
               reportPrice: healthRes.defaultReportPrice,
@@ -219,25 +201,13 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
                 healthRes.partnerReportPrice ?? DEFAULT_PORTAL_SETTINGS.partnerReportPrice,
               partnerRegistrationFee:
                 healthRes.partnerRegistrationFee ?? DEFAULT_PORTAL_SETTINGS.partnerRegistrationFee,
-              fastagFetchingFee:
-                serverFees?.fastagFetchingFee ?? DEFAULT_PORTAL_SETTINGS.fastagFetchingFee,
-              fastagPaymentFee:
-                serverFees?.fastagPaymentFee ?? DEFAULT_PORTAL_SETTINGS.fastagPaymentFee,
-              echallanFetchingFee:
-                serverFees?.echallanFetchingFee ?? DEFAULT_PORTAL_SETTINGS.echallanFetchingFee,
-              echallanPaymentFee:
-                serverFees?.echallanPaymentFee ?? DEFAULT_PORTAL_SETTINGS.echallanPaymentFee,
-              echallanReportPrice:
-                serverFees?.echallanReportPrice ??
-                healthRes.echallanReportPrice ??
-                DEFAULT_PORTAL_SETTINGS.echallanReportPrice,
               upiId: DEFAULT_PORTAL_SETTINGS.upiId,
               upiPayeeName: DEFAULT_PORTAL_SETTINGS.upiPayeeName,
               qrImageUrl: DEFAULT_PORTAL_SETTINGS.qrImageUrl,
             },
       );
     } else {
-      setPortalSettings(normalizedFirestore);
+      setPortalSettings(normalizedSettings);
     }
   }, []);
 
@@ -272,10 +242,10 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const syncUserState = useCallback(
-    async (firebaseUser: User | null) => {
+    async (authUser: AppAuthUser | null) => {
       const seq = ++syncSeqRef.current;
 
-      if (!firebaseUser) {
+      if (!authUser) {
         setUser(null);
         setProfile(null);
         setPartnerApplication(null);
@@ -285,33 +255,26 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // Immediately unlock UI with the authenticated Firebase user — never block authReady
-      // on sequential /api/auth/verify -> Firestore profile -> partner lookups!
       const optimisticAdmin =
-        Boolean(firebaseUser.emailVerified) &&
-        firebaseUser.email?.toLowerCase() === 'ramchu819@gmail.com';
-      setUser(firebaseUser);
+        Boolean(authUser.emailVerified) && isPrimaryAdminUser(authUser);
+      setUser(authUser);
       setIsAdmin(optimisticAdmin);
       setAuthReady(true);
 
-      if (!firebaseUser.emailVerified) {
+      if (!authUser.emailVerified) {
         setProfile(null);
         setPartnerApplication(null);
         setPartnerProfile(null);
         return;
       }
 
-      // Run server session verification and Firestore user profile ensure in parallel.
-      // Partner application/profile state is hydrated and kept live by the single-doc
-      // onSnapshot subscriptions below (avoiding duplicate getDoc calls that fail on
-      // momentary initial connection delays).
       const verifyPromise = verifySessionWithServer(5000)
         .then((verified) => Boolean(verified.user?.isAdmin))
         .catch(() => optimisticAdmin);
 
       const ensureProfileWithRetry = async (): Promise<UserProfileDoc | null> => {
         try {
-          return await ensureUserProfile(firebaseUser, optimisticAdmin, languageRef.current);
+          return await ensureUserProfile(authUser, optimisticAdmin, languageRef.current);
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           const isTransientNetwork =
@@ -322,7 +285,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
             await new Promise((r) => setTimeout(r, 2500));
             if (seq !== syncSeqRef.current) return null;
             try {
-              return await ensureUserProfile(firebaseUser, optimisticAdmin, languageRef.current);
+              return await ensureUserProfile(authUser, optimisticAdmin, languageRef.current);
             } catch (retryErr) {
               console.warn('User profile sync deferred while reconnecting:', retryErr);
               return null;
@@ -349,15 +312,28 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
-      void syncUserState(firebaseUser);
+    if (!supabase) {
+      setAuthReady(true);
+      return;
+    }
+
+    let mounted = true;
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!mounted) return;
+      void syncUserState(mapSupabaseUser(data.session?.user));
     });
-    return unsubscribe;
+
+    const { data: subscriptionData } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (!mounted) return;
+      void syncUserState(mapSupabaseUser(session?.user));
+    });
+
+    return () => {
+      mounted = false;
+      subscriptionData.subscription.unsubscribe();
+    };
   }, [syncUserState]);
 
-  // Real-time single-document listeners so partner state loads cleanly without
-  // redundant getDoc calls AND unlocks Partner Dashboard immediately the exact
-  // moment Admin clicks Approve (without requiring a page reload).
   useEffect(() => {
     if (!user?.uid || !user.emailVerified) {
       setPartnerLoading(false);
@@ -393,30 +369,31 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
     };
   }, [user?.uid, user?.emailVerified]);
 
-  // If a signed-in user experienced a transient offline blip at login, automatically
-  // re-sync their profile when the browser regains network connectivity.
   useEffect(() => {
     if (!user?.emailVerified || profile) return;
     const handleOnline = () => {
-      if (auth.currentUser) {
-        void syncUserState(auth.currentUser);
+      if (user) {
+        void syncUserState(user);
       }
     };
     window.addEventListener('online', handleOnline);
     return () => window.removeEventListener('online', handleOnline);
-  }, [user?.emailVerified, profile, syncUserState]);
+  }, [user, profile, syncUserState]);
 
   const refreshProfile = useCallback(async () => {
-    if (auth.currentUser) {
-      await syncUserState(auth.currentUser);
+    if (!supabase) return;
+    const { data } = await supabase.auth.getUser();
+    const mapped = mapSupabaseUser(data.user);
+    if (mapped) {
+      await syncUserState(mapped);
     }
   }, [syncUserState]);
 
   const refreshPartnerState = useCallback(async () => {
-    if (auth.currentUser && auth.currentUser.emailVerified) {
-      await loadPartnerForUid(auth.currentUser.uid);
+    if (user && user.emailVerified) {
+      await loadPartnerForUid(user.uid);
     }
-  }, [loadPartnerForUid]);
+  }, [user, loadPartnerForUid]);
 
   const openAuthModal = useCallback((reason?: string, onSuccess?: () => void) => {
     setAuthModal({ open: true, reason, onSuccess });
@@ -427,7 +404,7 @@ export function PortalProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const logout = useCallback(async () => {
-    await signOut(auth);
+    await signOutSupabase();
     setUser(null);
     setProfile(null);
     setPartnerApplication(null);

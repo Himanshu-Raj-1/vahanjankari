@@ -21,8 +21,6 @@ export function PartnerLandingPage() {
   const normalPrice = portalSettings.reportPrice ?? 40;
   const partnerPrice = portalSettings.partnerReportPrice ?? 20;
   const regFee = portalSettings.partnerRegistrationFee ?? 255;
-  const echallanFetchFee = portalSettings.echallanFetchingFee ?? 0;
-  const echallanReportPrice = portalSettings.echallanReportPrice ?? 10;
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950">
@@ -182,30 +180,6 @@ export function PartnerLandingPage() {
                   <td className="px-6 py-4 font-semibold tabular-nums text-[#142B4A] dark:text-slate-200">
                     Save ₹{Math.max(0, normalPrice - partnerPrice)} per DL
                   </td>
-                </tr>
-                <tr>
-                  <td className="px-6 py-4 font-semibold text-[#172033] dark:text-slate-100">
-                    eChallan Live Fetch &amp; PDF Report
-                  </td>
-                  <td className="px-6 py-4 tabular-nums text-[#64748B] dark:text-slate-400">
-                    {echallanFetchFee === 0 ? `FREE Fetch · ₹${echallanReportPrice} Report` : `₹${echallanFetchFee}`}
-                  </td>
-                  <td className="px-6 py-4 font-semibold tabular-nums text-[#172033] dark:text-slate-200">
-                    {echallanFetchFee === 0 ? `FREE Fetch · ₹${echallanReportPrice} Report` : `₹${echallanFetchFee}`}
-                  </td>
-                  <td className="px-6 py-4 text-[#64748B] dark:text-slate-400">Standard rate</td>
-                </tr>
-                <tr>
-                  <td className="px-6 py-4 font-semibold text-[#172033] dark:text-slate-100">
-                    FASTag Check &amp; Recharge Service Fee
-                  </td>
-                  <td className="px-6 py-4 font-semibold text-emerald-700 dark:text-emerald-400">
-                    FREE (₹0)
-                  </td>
-                  <td className="px-6 py-4 font-semibold text-emerald-700 dark:text-emerald-400">
-                    FREE (₹0)
-                  </td>
-                  <td className="px-6 py-4 text-[#64748B] dark:text-slate-400">Zero platform fee</td>
                 </tr>
               </tbody>
             </table>
