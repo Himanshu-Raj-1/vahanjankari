@@ -505,12 +505,15 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
       .set('Authorization', 'Bearer user-token');
     expect(forbidden.status).toBe(403);
 
-    // Case 1: Cashfree returns 401 authentication_error -> captures x-request-id + body, never leaks secret
+    // Case 1: Cashfree returns 401 authentication_error -> captures native x-request-id + x-amz-cf-id + body, never leaks secret
     let fetchCalls = 0;
     setCashfreeFetchForTesting(async (input, init) => {
       fetchCalls += 1;
       expect(String(input)).toBe('https://api.cashfree.com/pg/orders/VJ_AUTH_PROBE_NONEXISTENT');
       expect(init?.method).toBe('GET');
+      const sentHeaders = (init?.headers || {}) as Record<string, string>;
+      expect(sentHeaders['x-request-id']).toBeUndefined();
+      expect(sentHeaders['x-api-version']).toBe('2025-01-01');
       return new Response(
         JSON.stringify({
           message: 'authentication Failed',
@@ -522,6 +525,7 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
           headers: {
             'Content-Type': 'application/json',
             'x-request-id': 'cf-req-401-trace-xyz',
+            'x-amz-cf-id': 'amz-cf-trace-123',
           },
         },
       );
@@ -531,10 +535,13 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
       .get('/api/admin/cashfree/auth-diagnostic')
       .set('Authorization', 'Bearer admin-token');
     expect(probe401.status).toBe(200);
+    expect(probe401.body.apiHostname).toBe('api.cashfree.com');
+    expect(probe401.body.hygiene.credentialSource).toBe('process.env');
     expect(probe401.body.authProbe.httpStatus).toBe(401);
     expect(probe401.body.authProbe.authenticated).toBe(false);
     expect(probe401.body.authProbe.classification).toBe('AUTHENTICATION_FAILED');
     expect(probe401.body.authProbe.cashfreeRequestId).toBe('cf-req-401-trace-xyz');
+    expect(probe401.body.authProbe.cashfreeAmzCfId).toBe('amz-cf-trace-123');
     expect(probe401.body.authProbe.responseBody.type).toBe('authentication_error');
     expect(JSON.stringify(probe401.body)).not.toContain('cfsk_ma_prod_super_secret');
     expect(JSON.stringify(probe401.body)).not.toContain('1122334455667788');

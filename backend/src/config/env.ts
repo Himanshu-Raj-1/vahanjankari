@@ -1,11 +1,17 @@
 import 'dotenv/config';
 
 export interface CashfreeCredentialHygiene {
+  apiHostname: string;
+  credentialSource: 'process.env';
   clientIdPresent: boolean;
   clientIdLength: number;
   clientIdSanitizedChanged: boolean;
   clientIdHadQuotes: boolean;
   clientIdHadWhitespaceOrControl: boolean;
+  clientIdHasUpper: boolean;
+  clientIdHasLower: boolean;
+  clientIdLeadingDigitCount: number;
+  clientIdNonHexLetterCount: number;
   clientIdFormat:
     | 'MISSING'
     | 'TEST_SANDBOX_PREFIX'
@@ -24,6 +30,7 @@ export interface CashfreeCredentialHygiene {
     | 'HEX_40'
     | 'NUMERIC_ID_SWAPPED'
     | 'OTHER';
+  webhookSecretSeparatelySet: boolean;
   environmentEnvValue: string;
   environmentMatchesProduction: boolean;
   apiVersionEnvValue: string;
@@ -224,6 +231,25 @@ function buildCashfreeHygiene(): {
     );
   }
 
+  const clientIdHasUpper = /[A-Z]/.test(idInfo.sanitized);
+  const clientIdHasLower = /[a-z]/.test(idInfo.sanitized);
+  const clientIdLeadingDigitCount = (idInfo.sanitized.match(/^\d+/) || [''])[0].length;
+  const clientIdNonHexLetterCount = (idInfo.sanitized.match(/[g-zG-Z]/g) || []).length;
+  const webhookSecretSeparatelySet = Boolean(webhookInfo.sanitized);
+
+  if (
+    clientIdFormat === 'PRODUCTION_PG_ID' &&
+    clientSecretFormat === 'CFSK_MA_PROD' &&
+    clientIdHasUpper &&
+    clientIdHasLower &&
+    clientIdNonHexLetterCount >= 10 &&
+    clientIdLeadingDigitCount <= 2
+  ) {
+    notes.push(
+      `CASHFREE_CLIENT_ID (len ${idInfo.sanitized.length}) has mixed-case non-hex letters (${clientIdNonHexLetterCount}) with only ${clientIdLeadingDigitCount} leading digit(s). Verify it was copied from the exact same active Payment Gateway -> Developers -> API Keys row as your cfsk_ma_prod_* secret.`,
+    );
+  }
+
   return {
     clientId: idInfo.sanitized,
     clientSecret: secretInfo.sanitized,
@@ -231,11 +257,17 @@ function buildCashfreeHygiene(): {
     apiVersion,
     webhookSecret: webhookInfo.sanitized || secretInfo.sanitized,
     hygiene: {
+      apiHostname: 'api.cashfree.com',
+      credentialSource: 'process.env',
       clientIdPresent: Boolean(idInfo.sanitized),
       clientIdLength: idInfo.sanitized.length,
       clientIdSanitizedChanged: idInfo.changed,
       clientIdHadQuotes: idInfo.hadQuotes,
       clientIdHadWhitespaceOrControl: idInfo.hadWhitespaceOrControl,
+      clientIdHasUpper,
+      clientIdHasLower,
+      clientIdLeadingDigitCount,
+      clientIdNonHexLetterCount,
       clientIdFormat,
       clientSecretPresent: Boolean(secretInfo.sanitized),
       clientSecretLength: secretInfo.sanitized.length,
@@ -243,6 +275,7 @@ function buildCashfreeHygiene(): {
       clientSecretHadQuotes: secretInfo.hadQuotes,
       clientSecretHadWhitespaceOrControl: secretInfo.hadWhitespaceOrControl,
       clientSecretFormat,
+      webhookSecretSeparatelySet,
       environmentEnvValue,
       environmentMatchesProduction,
       apiVersionEnvValue: apiVersion,

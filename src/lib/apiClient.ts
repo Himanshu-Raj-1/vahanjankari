@@ -953,12 +953,26 @@ export async function downloadAdminCashfreeCsv(filters?: Record<string, string |
   URL.revokeObjectURL(url);
 }
 
+export interface CashfreeWebhookVerificationSummaryDto {
+  totalReceived: number;
+  verifiedCount: number;
+  invalidSignatureCount: number;
+  lastVerifiedAtIso: string | null;
+  lastEventType: string | null;
+}
+
 export interface CashfreeCredentialHygieneDto {
+  apiHostname?: string;
+  credentialSource?: string;
   clientIdPresent: boolean;
   clientIdLength: number;
   clientIdSanitizedChanged: boolean;
   clientIdHadQuotes: boolean;
   clientIdHadWhitespaceOrControl: boolean;
+  clientIdHasUpper?: boolean;
+  clientIdHasLower?: boolean;
+  clientIdLeadingDigitCount?: number;
+  clientIdNonHexLetterCount?: number;
   clientIdFormat: string;
   clientSecretPresent: boolean;
   clientSecretLength: number;
@@ -966,6 +980,7 @@ export interface CashfreeCredentialHygieneDto {
   clientSecretHadQuotes: boolean;
   clientSecretHadWhitespaceOrControl: boolean;
   clientSecretFormat: string;
+  webhookSecretSeparatelySet?: boolean;
   environmentEnvValue: string;
   environmentMatchesProduction: boolean;
   apiVersionEnvValue: string;
@@ -975,6 +990,7 @@ export interface CashfreeCredentialHygieneDto {
 
 export interface CashfreeAuthProbeDto {
   endpoint: string;
+  apiHostname?: string;
   method: 'GET';
   httpStatus: number | null;
   authenticated: boolean;
@@ -985,16 +1001,20 @@ export interface CashfreeAuthProbeDto {
     | 'BAD_REQUEST'
     | 'NETWORK_ERROR';
   cashfreeRequestId: string | null;
+  cashfreeAmzCfId?: string | null;
+  cashfreeDate?: string | null;
   correlationId: string | null;
   responseBody: Record<string, unknown>;
 }
 
 export interface CashfreeReadOnlyAuthDiagnosticDto {
   environment: 'PRODUCTION';
+  apiHostname?: string;
   apiVersion: string;
   checkedAtIso: string;
   hygiene: CashfreeCredentialHygieneDto;
   authProbe: CashfreeAuthProbeDto;
+  webhookVerification?: CashfreeWebhookVerificationSummaryDto | null;
   diagnosis: string;
 }
 
@@ -1015,14 +1035,18 @@ export interface CashfreeProductionDiagnosticDto {
   cashfreeMessage: string | null;
   correlationId: string | null;
   cashfreeRequestId?: string | null;
+  cashfreeAmzCfId?: string | null;
+  cashfreeDate?: string | null;
   responseBody?: Record<string, unknown>;
   environment: 'PRODUCTION';
+  apiHostname?: string;
   apiVersion: string;
   endpoint: string;
   checkedAtIso: string;
   note: string;
   hygiene?: CashfreeCredentialHygieneDto;
   authProbe?: CashfreeAuthProbeDto;
+  webhookVerification?: CashfreeWebhookVerificationSummaryDto | null;
 }
 
 export async function adminRunCashfreeAuthProbe(): Promise<CashfreeReadOnlyAuthDiagnosticDto> {

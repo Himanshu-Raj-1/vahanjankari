@@ -469,7 +469,8 @@ export function AdminCashfreeManager() {
                 </span>
                 <span className="font-mono text-muted dark:text-slate-300">
                   HTTP {authProbeResult.authProbe.httpStatus ?? 'NETWORK_ERROR'} · API{' '}
-                  {authProbeResult.apiVersion} · {authProbeResult.environment}
+                  {authProbeResult.apiVersion} · {authProbeResult.environment} ·{' '}
+                  {authProbeResult.apiHostname || 'api.cashfree.com'}
                 </span>
               </div>
               <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
@@ -477,17 +478,37 @@ export function AdminCashfreeManager() {
                 {authProbeResult.authProbe.cashfreeRequestId
                   ? ` · Cashfree Request ID: ${authProbeResult.authProbe.cashfreeRequestId}`
                   : ''}
+                {authProbeResult.authProbe.cashfreeAmzCfId
+                  ? ` · CF Trace: ${authProbeResult.authProbe.cashfreeAmzCfId}`
+                  : ''}
               </div>
               <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                Credential Hygiene: ID={authProbeResult.hygiene.clientIdFormat} (len{' '}
+                Source: {authProbeResult.hygiene.credentialSource || 'process.env'} · ID=
+                {authProbeResult.hygiene.clientIdFormat} (len{' '}
                 {authProbeResult.hygiene.clientIdLength}) · Secret=
                 {authProbeResult.hygiene.clientSecretFormat} (len{' '}
                 {authProbeResult.hygiene.clientSecretLength}) · Issue=
                 {authProbeResult.hygiene.suspectedIssue}
               </div>
+              {authProbeResult.webhookVerification && (
+                <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  Webhook HMAC Cross-Check: verified={authProbeResult.webhookVerification.verifiedCount} ·
+                  invalid={authProbeResult.webhookVerification.invalidSignatureCount}
+                  {authProbeResult.webhookVerification.lastEventType
+                    ? ` · last=${authProbeResult.webhookVerification.lastEventType}`
+                    : ''}
+                </div>
+              )}
               <div className="font-mono text-[11px] text-slate-700 dark:text-slate-200 break-all">
                 Cashfree Body: {JSON.stringify(authProbeResult.authProbe.responseBody)}
               </div>
+              {authProbeResult.hygiene.notes.length > 0 && (
+                <ul className="list-disc pl-4 text-[11px] text-amber-800 dark:text-amber-300 space-y-0.5">
+                  {authProbeResult.hygiene.notes.map((n, idx) => (
+                    <li key={idx}>{n}</li>
+                  ))}
+                </ul>
+              )}
               <p className="text-[11px] text-slate-600 dark:text-slate-300">
                 {authProbeResult.diagnosis}
               </p>
@@ -508,7 +529,8 @@ export function AdminCashfreeManager() {
                 </span>
                 <span className="font-mono text-muted dark:text-slate-300">
                   HTTP {prodDiagResult.httpStatus ?? 'NETWORK_ERROR'} · API{' '}
-                  {prodDiagResult.apiVersion} · {prodDiagResult.environment}
+                  {prodDiagResult.apiVersion} · {prodDiagResult.environment} ·{' '}
+                  {prodDiagResult.apiHostname || 'api.cashfree.com'}
                 </span>
               </div>
               <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300 break-all">
@@ -518,14 +540,24 @@ export function AdminCashfreeManager() {
                   : prodDiagResult.correlationId
                     ? ` · Correlation ID: ${prodDiagResult.correlationId}`
                     : ''}
+                {prodDiagResult.cashfreeAmzCfId
+                  ? ` · CF Trace: ${prodDiagResult.cashfreeAmzCfId}`
+                  : ''}
               </div>
               {prodDiagResult.hygiene && (
                 <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                  Credential Hygiene: ID={prodDiagResult.hygiene.clientIdFormat} (len{' '}
+                  Source: {prodDiagResult.hygiene.credentialSource || 'process.env'} · ID=
+                  {prodDiagResult.hygiene.clientIdFormat} (len{' '}
                   {prodDiagResult.hygiene.clientIdLength}) · Secret=
                   {prodDiagResult.hygiene.clientSecretFormat} (len{' '}
                   {prodDiagResult.hygiene.clientSecretLength}) · Issue=
                   {prodDiagResult.hygiene.suspectedIssue}
+                </div>
+              )}
+              {prodDiagResult.webhookVerification && (
+                <div className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                  Webhook HMAC Cross-Check: verified={prodDiagResult.webhookVerification.verifiedCount} ·
+                  invalid={prodDiagResult.webhookVerification.invalidSignatureCount}
                 </div>
               )}
               {prodDiagResult.orderId && (

@@ -9,6 +9,7 @@ import {
   fetchCashfreeOrderRemote,
   verifyCashfreeWebhookSignature,
   type CashfreeGatewayPayment,
+  type CashfreeWebhookVerificationSummary,
 } from '../integrations/cashfree.js';
 import { buildStorageObjectPath, uploadPrivateFile } from '../integrations/storage.js';
 import { lookupDlRecord, lookupVehicleRecord } from '../integrations/way2api.js';
@@ -582,20 +583,26 @@ export async function processCashfreeWebhook(params: {
     .slice(0, 48);
 
   if (!sigCheck.valid) {
-    await db
-      .insert(webhookEvents)
-      .values({
-        eventKey: `invalid_${eventHash}_${Date.now()}`,
-        cashfreeOrderId,
-        cfPaymentId,
-        eventType,
-        webhookTimestamp: params.timestamp,
-        signatureVerified: false,
-        processingStatus: 'INVALID_SIGNATURE',
-        processingNote: sigCheck.reason,
-        payloadSummary: { eventType, cashfreeOrderId, cfPaymentId },
-      })
-      .onConflictDoNothing();
+    try {
+      await db
+        .insert(webhookEvents)
+        .values({
+          eventKey: `invalid_${eventHash}_${Date.now()}`,
+          cashfreeOrderId,
+          cfPaymentId,
+          eventType,
+          webhookTimestamp: params.timestamp,
+          signatureVerified: false,
+          processingStatus: 'INVALID_SIGNATURE',
+          processingNote: sigCheck.reason,
+          payloadSummary: { eventType, cashfreeOrderId, cfPaymentId },
+        })
+        .onConflictDoNothing();
+    } catch (auditErr) {
+      logger.warn('Failed to persist invalid webhook audit row (still rejecting with 401)', {
+        message: auditErr instanceof Error ? auditErr.message : String(auditErr),
+      });
+    }
 
     logger.warn('Rejected Cashfree webhook due to invalid signature', {
       reason: sigCheck.reason,
@@ -626,10 +633,16 @@ export async function processCashfreeWebhook(params: {
     payloadSummary: { eventType, cashfreeOrderId, cfPaymentId },
   });
 
-  if (!cashfreeOrderId) {
+  if (!cashfreeOrderId || /TEST/i.test(eventType)) {
     await db
       .update(webhookEvents)
-      .set({ processingStatus: 'MAPPING_MISSING', processingNote: 'Missing order_id in webhook', processedAt: new Date() })
+      .set({
+        processingStatus: /TEST/i.test(eventType) ? 'PROCESSED_TEST' : 'MAPPING_MISSING',
+        processingNote: /TEST/i.test(eventType)
+          ? 'Cashfree dashboard test webhook signature verified.'
+          : 'Missing order_id in webhook',
+        processedAt: new Date(),
+      })
       .where(eq(webhookEvents.eventKey, eventHash));
     return { ok: true, status: 200, duplicate: false };
   }
@@ -688,6 +701,49 @@ export async function processCashfreeWebhook(params: {
   }
 
   return { ok: true, status: 200, duplicate: false };
+}
+
+/**
+ * Returns zero-PII aggregate counts of Cashfree webhook HMAC-SHA256 verification attempts.
+ * Used by admin diagnostics to cross-check whether CASHFREE_CLIENT_SECRET already passed Cashfree's webhook signing.
+ */
+export async function getCashfreeWebhookVerificationSummary(): Promise<CashfreeWebhookVerificationSummary | null> {
+  try {
+    const db = requireDb();
+    const recent = await db
+      .select({
+        eventType: webhookEvents.eventType,
+        signatureVerified: webhookEvents.signatureVerified,
+        receivedAt: webhookEvents.receivedAt,
+      })
+      .from(webhookEvents)
+      .orderBy(desc(webhookEvents.receivedAt))
+      .limit(100);
+
+    let verifiedCount = 0;
+    let invalidSignatureCount = 0;
+    let lastVerifiedAtIso: string | null = null;
+    for (const row of recent) {
+      if (row.signatureVerified) {
+        verifiedCount += 1;
+        if (!lastVerifiedAtIso) {
+          lastVerifiedAtIso = row.receivedAt.toISOString();
+        }
+      } else {
+        invalidSignatureCount += 1;
+      }
+    }
+
+    return {
+      totalReceived: recent.length,
+      verifiedCount,
+      invalidSignatureCount,
+      lastVerifiedAtIso,
+      lastEventType: recent[0]?.eventType ?? null,
+    };
+  } catch {
+    return null;
+  }
 }
 
 /**

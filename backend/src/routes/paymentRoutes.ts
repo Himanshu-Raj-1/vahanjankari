@@ -22,6 +22,7 @@ import {
   CashfreeGatewayError,
   createOrReuseCashfreeOrder,
   getCashfreeStatusForOrder,
+  getCashfreeWebhookVerificationSummary,
   processCashfreeWebhook,
   serializeCfOrder,
   serializeReport,
@@ -128,8 +129,10 @@ paymentRouter.post(
             type: err.cfType,
             message: err.cfMessage,
             requestId: err.cashfreeRequestId,
+            amzCfId: err.cashfreeAmzCfId,
             correlationId: err.correlationId,
             environment: 'PRODUCTION',
+            apiHostname: 'api.cashfree.com',
             apiVersion: err.apiVersion || cfg.apiVersion,
             endpoint: err.endpoint,
             suspectedIssue: cfg.hygiene.suspectedIssue,
@@ -421,7 +424,8 @@ paymentRouter.get(
   '/admin/cashfree/auth-diagnostic',
   requireAdmin,
   asyncHandler(async (_req, res) => {
-    const result = await runCashfreeReadOnlyAuthProbe();
+    const webhookSummary = await getCashfreeWebhookVerificationSummary();
+    const result = await runCashfreeReadOnlyAuthProbe(webhookSummary);
     res.json(result);
   }),
 );
@@ -431,7 +435,12 @@ paymentRouter.post(
   requireAdmin,
   asyncHandler(async (req, res) => {
     const authUser = (req as AuthenticatedRequest).authUser!;
-    const result = await runCashfreeProductionDiagnostic(authUser.id, extractRequestOrigin(req));
+    const webhookSummary = await getCashfreeWebhookVerificationSummary();
+    const result = await runCashfreeProductionDiagnostic(
+      authUser.id,
+      extractRequestOrigin(req),
+      webhookSummary,
+    );
     res.json(result);
   }),
 );
