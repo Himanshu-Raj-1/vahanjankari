@@ -40,10 +40,7 @@ export function Footer() {
                 {t.brandName}
               </span>
             </div>
-            <p className="text-sm text-slate-400 max-w-sm leading-relaxed">
-              {t.common.thirdPartyNoticeBody}
-            </p>
-            <div className="pt-2 space-y-2 text-xs text-slate-300">
+            <div className="pt-1 space-y-2 text-xs text-slate-300">
               <a
                 href={`mailto:${portalSettings.supportEmail}`}
                 className="flex items-center gap-2 hover:text-white transition-colors"
@@ -188,23 +185,33 @@ export function Footer() {
               </h3>
               <ul className="space-y-2.5 text-sm text-slate-400">
                 <li>
-                  <Link to="/legal/disclaimer" className="hover:text-white transition-colors">
-                    {language === 'hi' ? 'अस्वीकरण (Disclaimer)' : 'Third-Party Disclaimer'}
+                  <Link to="/legal/about" className="hover:text-white transition-colors">
+                    {language === 'hi' ? 'हमारे बारे में (About Us)' : 'About Us'}
                   </Link>
                 </li>
                 <li>
-                  <Link to="/legal/privacy" className="hover:text-white transition-colors">
-                    {language === 'hi' ? 'गोपनीयता नीति' : 'Privacy & Data Retention'}
+                  <Link to="/legal/contact" className="hover:text-white transition-colors">
+                    {language === 'hi' ? 'संपर्क करें (Contact Us)' : 'Contact Us'}
                   </Link>
                 </li>
                 <li>
                   <Link to="/legal/terms" className="hover:text-white transition-colors">
-                    {language === 'hi' ? 'सेवा की शर्तें' : 'Terms of Service'}
+                    {language === 'hi' ? 'नियम एवं शर्तें' : 'Terms & Conditions'}
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/legal/privacy" className="hover:text-white transition-colors">
+                    {language === 'hi' ? 'गोपनीयता नीति' : 'Privacy Policy'}
                   </Link>
                 </li>
                 <li>
                   <Link to="/legal/refund" className="hover:text-white transition-colors">
-                    {language === 'hi' ? 'रिफंड नीति' : 'Refund & UTR Policy'}
+                    {language === 'hi' ? 'रिफंड एवं कैंसलेशन नीति' : 'Refund & Cancellation Policy'}
+                  </Link>
+                </li>
+                <li>
+                  <Link to="/legal/disclaimer" className="hover:text-white transition-colors">
+                    {language === 'hi' ? 'अस्वीकरण (Disclaimer)' : 'Disclaimer'}
                   </Link>
                 </li>
               </ul>
@@ -212,38 +219,43 @@ export function Footer() {
           </div>
         </div>
 
-        <div className="pt-8 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 text-xs text-slate-400">
-          <p>© 2026 vahanjankari. All rights reserved.</p>
-          <div className="flex items-center gap-4">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="hover:text-white transition-colors inline-flex items-center gap-1.5"
-            >
-              {theme === 'dark' ? (
-                <Sun className="w-3.5 h-3.5 text-accent-400" />
-              ) : (
-                <Moon className="w-3.5 h-3.5 text-sky-300" />
-              )}
-              <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
-            </button>
-            <span aria-hidden="true" className="text-slate-600">·</span>
-            <div className="flex items-center gap-2">
+        <div className="pt-8 space-y-4 text-xs text-slate-400">
+          <p className="leading-relaxed text-slate-400">
+            {t.common.thirdPartyNoticeBody}
+          </p>
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+            <p>© 2026 vahanjankari. All rights reserved.</p>
+            <div className="flex items-center gap-4">
               <button
                 type="button"
-                onClick={() => setLanguage('en')}
-                className={`hover:text-white transition-colors ${language === 'en' ? 'text-white font-semibold' : ''}`}
+                onClick={toggleTheme}
+                className="hover:text-white transition-colors inline-flex items-center gap-1.5"
               >
-                English
+                {theme === 'dark' ? (
+                  <Sun className="w-3.5 h-3.5 text-accent-400" />
+                ) : (
+                  <Moon className="w-3.5 h-3.5 text-sky-300" />
+                )}
+                <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
               </button>
-              <span aria-hidden="true" className="text-slate-600">/</span>
-              <button
-                type="button"
-                onClick={() => setLanguage('hi')}
-                className={`hover:text-white transition-colors ${language === 'hi' ? 'text-white font-semibold' : ''}`}
-              >
-                हिंदी
-              </button>
+              <span aria-hidden="true" className="text-slate-600">·</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setLanguage('en')}
+                  className={`hover:text-white transition-colors ${language === 'en' ? 'text-white font-semibold' : ''}`}
+                >
+                  English
+                </button>
+                <span aria-hidden="true" className="text-slate-600">/</span>
+                <button
+                  type="button"
+                  onClick={() => setLanguage('hi')}
+                  className={`hover:text-white transition-colors ${language === 'hi' ? 'text-white font-semibold' : ''}`}
+                >
+                  हिंदी
+                </button>
+              </div>
             </div>
           </div>
         </div>

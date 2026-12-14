@@ -232,8 +232,19 @@ export default function App() {
                 <Route path="/dashboard" element={<UserDashboardPage />} />
                 <Route path="/admin" element={<AdminDashboardPage />} />
 
-                {/* Legal Pages */}
+                {/* Legal & Company Info Pages */}
                 <Route path="/legal/:docType" element={<LegalPage />} />
+                <Route path="/about" element={<Navigate to="/legal/about" replace />} />
+                <Route path="/about-us" element={<Navigate to="/legal/about" replace />} />
+                <Route path="/contact" element={<Navigate to="/legal/contact" replace />} />
+                <Route path="/contact-us" element={<Navigate to="/legal/contact" replace />} />
+                <Route path="/terms" element={<Navigate to="/legal/terms" replace />} />
+                <Route path="/terms-and-conditions" element={<Navigate to="/legal/terms" replace />} />
+                <Route path="/privacy" element={<Navigate to="/legal/privacy" replace />} />
+                <Route path="/privacy-policy" element={<Navigate to="/legal/privacy" replace />} />
+                <Route path="/refund" element={<Navigate to="/legal/refund" replace />} />
+                <Route path="/refund-policy" element={<Navigate to="/legal/refund" replace />} />
+                <Route path="/disclaimer" element={<Navigate to="/legal/disclaimer" replace />} />
                 <Route path="*" element={<Navigate to="/" replace />} />
               </Routes>
               </Suspense>
