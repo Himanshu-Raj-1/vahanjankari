@@ -612,4 +612,118 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     expect(JSON.stringify(diagSuccess.body)).not.toContain('session_live_prod_secret_token');
     expect(JSON.stringify(diagSuccess.body)).not.toContain('cfsk_ma_prod_super_secret');
   });
+
+  it('serves canonical https://vahanjankari.com sitemap.xml, strict robots.txt, SSR SEO metadata per route, and all brand favicons', async () => {
+    const fs = await import('fs');
+    const path = await import('path');
+
+    const publicDir = path.resolve(process.cwd(), 'public');
+    const rootIndexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+
+    // Verify all 7 required favicon assets + site.webmanifest exist on disk
+    const requiredAssets = [
+      'favicon.ico',
+      'favicon.svg',
+      'favicon-16x16.png',
+      'favicon-32x32.png',
+      'apple-touch-icon.png',
+      'android-chrome-192x192.png',
+      'android-chrome-512x512.png',
+      'site.webmanifest',
+    ];
+    for (const file of requiredAssets) {
+      const fullPath = path.join(publicDir, file);
+      expect(fs.existsSync(fullPath), `Missing public/${file}`).toBe(true);
+      expect(fs.statSync(fullPath).size).toBeGreaterThan(100);
+    }
+
+    // Verify manifest JSON structure
+    const manifest = JSON.parse(fs.readFileSync(path.join(publicDir, 'site.webmanifest'), 'utf8')) as {
+      name: string;
+      short_name: string;
+      theme_color: string;
+      background_color: string;
+      display: string;
+      icons: Array<{ src: string; sizes: string; type: string }>;
+    };
+    expect(manifest.name).toBe('VahanJankari');
+    expect(manifest.short_name).toBe('VahanJankari');
+    expect(manifest.display).toBe('standalone');
+    expect(manifest.icons.map((i) => i.sizes)).toEqual(expect.arrayContaining(['192x192', '512x512']));
+
+    // Verify index.html has all favicon links and no duplicate icon refs
+    expect(rootIndexHtml).toContain('href="/favicon.ico"');
+    expect(rootIndexHtml).toContain('href="/favicon.svg"');
+    expect(rootIndexHtml).toContain('href="/favicon-32x32.png"');
+    expect(rootIndexHtml).toContain('href="/favicon-16x16.png"');
+    expect(rootIndexHtml).toContain('href="/apple-touch-icon.png"');
+    expect(rootIndexHtml).toContain('href="/site.webmanifest"');
+    expect(rootIndexHtml).toContain('name="theme-color" content="#142B4A"');
+
+    // Test robots.txt & sitemap.xml
+    const app = createApp();
+    const robotsRes = await request(app).get('/robots.txt');
+    expect(robotsRes.status).toBe(200);
+    expect(robotsRes.text).toContain('Disallow: /admin');
+    expect(robotsRes.text).toContain('Disallow: /dashboard');
+    expect(robotsRes.text).toContain('Disallow: /payment');
+    expect(robotsRes.text).toContain('Disallow: /partner/dashboard');
+    expect(robotsRes.text).toContain('Disallow: /api/');
+    expect(robotsRes.text).toContain('Sitemap: https://vahanjankari.com/sitemap.xml');
+
+    const sitemapRes = await request(app).get('/sitemap.xml');
+    expect(sitemapRes.status).toBe(200);
+    const locs = Array.from(sitemapRes.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
+    // Zero duplicates
+    expect(new Set(locs).size).toBe(locs.length);
+    // All URLs use canonical https://vahanjankari.com
+    for (const loc of locs) {
+      expect(loc.startsWith('https://vahanjankari.com/')).toBe(true);
+    }
+    // Core public routes + 8 blog articles present
+    expect(locs).toContain('https://vahanjankari.com/');
+    expect(locs).toContain('https://vahanjankari.com/vehicle-check');
+    expect(locs).toContain('https://vahanjankari.com/driving-licence');
+    expect(locs).toContain('https://vahanjankari.com/rc-verification-online');
+    expect(locs).toContain('https://vahanjankari.com/driving-licence-verification');
+    expect(locs).toContain('https://vahanjankari.com/vehicle-information');
+    expect(locs).toContain('https://vahanjankari.com/rto-code-list-india');
+    expect(locs).toContain('https://vahanjankari.com/rc-status-check-guide');
+    expect(locs).toContain('https://vahanjankari.com/dl-status-check-guide');
+    expect(locs).toContain('https://vahanjankari.com/vehicle-registration-information');
+    expect(locs).toContain('https://vahanjankari.com/blog');
+    expect(locs).toContain('https://vahanjankari.com/blog/how-to-download-rc-online-india');
+    expect(locs).toContain('https://vahanjankari.com/blog/difference-between-rc-and-driving-licence-india');
+    // Private routes never included in sitemap
+    expect(sitemapRes.text).not.toContain('/admin');
+    expect(sitemapRes.text).not.toContain('/dashboard');
+    expect(sitemapRes.text).not.toContain('/payment');
+    expect(sitemapRes.text).not.toContain('/partner/dashboard');
+
+    // Verify SSR HTML SEO injection on public, blog, and private routes
+    const { injectSeoIntoHtml } = await import('../src/utils/seoRenderer.js');
+
+    const homeHtml = await injectSeoIntoHtml(rootIndexHtml, '/');
+    expect(homeHtml).toContain('<title>VahanJankari – RC Verification &amp; Driving Licence Check India</title>');
+    expect(homeHtml).toContain('<link rel="canonical" href="https://vahanjankari.com/" />');
+    expect(homeHtml).toContain('"@type":"Organization"');
+    expect(homeHtml).toContain('"@type":"WebSite"');
+
+    const rcHtml = await injectSeoIntoHtml(rootIndexHtml, '/vehicle-check');
+    expect(rcHtml).toContain('<title>RC Download &amp; Vehicle Registration Check Online | VahanJankari</title>');
+    expect(rcHtml).toContain('<link rel="canonical" href="https://vahanjankari.com/vehicle-check" />');
+    expect(rcHtml).toContain('"@type":"BreadcrumbList"');
+
+    const blogHtml = await injectSeoIntoHtml(rootIndexHtml, '/blog/how-to-download-rc-online-india');
+    expect(blogHtml).toContain('How to Download RC Online in India');
+    expect(blogHtml).toContain('<link rel="canonical" href="https://vahanjankari.com/blog/how-to-download-rc-online-india" />');
+    expect(blogHtml).toContain('"@type":"BlogPosting"');
+    expect(blogHtml).toContain('"@type":"FAQPage"');
+
+    const adminHtml = await injectSeoIntoHtml(rootIndexHtml, '/admin');
+    expect(adminHtml).toContain('<meta name="robots" content="noindex, nofollow, noarchive" />');
+
+    const paymentHtml = await injectSeoIntoHtml(rootIndexHtml, '/payment/VJ-ORD-123');
+    expect(paymentHtml).toContain('<meta name="robots" content="noindex, nofollow, noarchive" />');
+  });
 });

@@ -4,6 +4,8 @@ import { ArrowRight, BookOpen, Calendar, Clock } from 'lucide-react';
 import {
   DEFAULT_OG_IMAGE,
   buildBreadcrumbSchema,
+  buildWebPageSchema,
+  getCanonicalOrigin,
 } from '../../shared/seoConfig';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { SeoHead } from '../components/SeoHead';
@@ -11,7 +13,7 @@ import { PageTransition } from '../components/ui/MotionPrimitives';
 import { usePortal } from '../context/PortalContext';
 
 export function BlogListPage() {
-  const { blogArticles } = usePortal();
+  const { blogArticles, seoSettings } = usePortal();
   const [selectedCategory, setSelectedCategory] = useState('All');
 
   const publishedPosts = useMemo(
@@ -38,7 +40,7 @@ export function BlogListPage() {
     [publishedPosts, selectedCategory],
   );
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
+  const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
   const breadcrumbs = useMemo(
     () => [
       { name: 'Home', path: '/' },
@@ -47,9 +49,22 @@ export function BlogListPage() {
     [],
   );
 
+  const blogListSchemas = useMemo(
+    () => [
+      buildWebPageSchema(origin, {
+        path: '/blog',
+        title: 'VahanJankari Blog – RC, Driving Licence & RTO Guides',
+        description:
+          'Read practical Indian guides on RC download online, vehicle registration status checks, driving licence validity, RTO code lists, and used car inspection.',
+      }),
+      buildBreadcrumbSchema(origin, breadcrumbs),
+    ],
+    [origin, breadcrumbs],
+  );
+
   return (
     <PageTransition className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-      <SeoHead pageKey="blog" jsonLd={buildBreadcrumbSchema(origin, breadcrumbs)} />
+      <SeoHead pageKey="blog" jsonLd={blogListSchemas} />
       <Breadcrumbs items={breadcrumbs} />
 
       <div className="mb-8">

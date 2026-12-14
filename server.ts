@@ -1,10 +1,12 @@
 import 'dotenv/config';
+import fs from 'fs';
 import path from 'path';
 import { createApp } from './backend/src/app.js';
 import { getEnvConfig } from './backend/src/config/env.js';
 import { closeDatabasePool } from './backend/src/database/client.js';
 import { startMaintenanceJobs, stopMaintenanceJobs } from './backend/src/jobs/maintenance.js';
 import { logger } from './backend/src/utils/logger.js';
+import { injectSeoIntoHtml } from './backend/src/utils/seoRenderer.js';
 
 async function bootstrap() {
   const cfg = getEnvConfig();
@@ -17,9 +19,25 @@ async function bootstrap() {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
-      appType: 'spa',
+      appType: 'custom',
     });
     app.use(vite.middlewares);
+
+    app.get('*', async (req, res, next) => {
+      if (req.path === '/api' || req.path.startsWith('/api/')) {
+        return next();
+      }
+      try {
+        const indexPath = path.resolve(process.cwd(), 'index.html');
+        const rawTemplate = fs.readFileSync(indexPath, 'utf8');
+        const seoInjected = await injectSeoIntoHtml(rawTemplate, req.path);
+        const transformed = await vite.transformIndexHtml(req.originalUrl, seoInjected);
+        res.status(200).setHeader('Content-Type', 'text/html; charset=utf-8').send(transformed);
+      } catch (err) {
+        vite.ssrFixStacktrace(err as Error);
+        next(err);
+      }
+    });
   }
 
   const server = app.listen(cfg.port, '0.0.0.0', () => {

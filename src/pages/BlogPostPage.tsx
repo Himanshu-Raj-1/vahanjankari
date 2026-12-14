@@ -6,6 +6,7 @@ import {
   buildArticleSchema,
   buildBreadcrumbSchema,
   buildFaqSchema,
+  getCanonicalOrigin,
 } from '../../shared/seoConfig';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { SeoHead } from '../components/SeoHead';
@@ -78,7 +79,7 @@ function ArticleBody({ content }: { content: string }) {
 
 export function BlogPostPage() {
   const { slug } = useParams<{ slug: string }>();
-  const { blogArticles } = usePortal();
+  const { blogArticles, seoSettings } = usePortal();
 
   const article = useMemo(
     () => blogArticles.find((a) => a.slug === slug && a.status === 'published'),
@@ -93,7 +94,7 @@ export function BlogPostPage() {
     [blogArticles, slug],
   );
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
+  const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
 
   if (!article) {
     return (

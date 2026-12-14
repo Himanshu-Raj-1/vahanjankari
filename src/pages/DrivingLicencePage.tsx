@@ -20,7 +20,11 @@ import {
 import { SeoHead } from '../components/SeoHead';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { PageTransition } from '../components/ui/MotionPrimitives';
-import { buildBreadcrumbSchema } from '../../shared/seoConfig';
+import {
+  buildBreadcrumbSchema,
+  buildWebPageSchema,
+  getCanonicalOrigin,
+} from '../../shared/seoConfig';
 
 const INDIAN_DL_REGEX = /^[A-Z]{2}[0-9]{2}[0-9A-Z]{9,14}$/;
 
@@ -29,6 +33,7 @@ export function DrivingLicencePage() {
     user,
     t,
     portalSettings,
+    seoSettings,
     openAuthModal,
     effectiveReportPrice,
     isApprovedPartner,
@@ -201,9 +206,17 @@ export function DrivingLicencePage() {
   );
 
   const breadcrumbJsonLd = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
-    return buildBreadcrumbSchema(origin, breadcrumbItems);
-  }, [breadcrumbItems]);
+    const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
+    return [
+      buildWebPageSchema(origin, {
+        path: '/driving-licence',
+        title: 'DL Download & Driving Licence Check Online | VahanJankari',
+        description:
+          'Verify Indian Driving Licence validity, issuing RTO, vehicle classes (MCWG, LMV, Transport), and licence status online with DL number and date of birth.',
+      }),
+      buildBreadcrumbSchema(origin, breadcrumbItems),
+    ];
+  }, [breadcrumbItems, seoSettings.siteUrlOverride]);
 
   return (
     <PageTransition className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">

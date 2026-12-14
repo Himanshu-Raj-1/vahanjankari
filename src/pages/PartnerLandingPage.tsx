@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
@@ -15,15 +15,39 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { SeoHead } from '../components/SeoHead';
+import {
+  buildBreadcrumbSchema,
+  buildWebPageSchema,
+  getCanonicalOrigin,
+} from '../../shared/seoConfig';
 
 export function PartnerLandingPage() {
-  const { portalSettings, isApprovedPartner, partnerApplication, partnerProfile } = usePortal();
+  const { portalSettings, seoSettings, isApprovedPartner, partnerApplication, partnerProfile } =
+    usePortal();
   const normalPrice = portalSettings.reportPrice ?? 40;
   const partnerPrice = portalSettings.partnerReportPrice ?? 20;
   const regFee = portalSettings.partnerRegistrationFee ?? 255;
 
+  const partnerSchemas = useMemo(() => {
+    const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
+    return [
+      buildWebPageSchema(origin, {
+        path: '/partners',
+        title: 'Dealer Partner Program – Bulk RC & DL Check | VahanJankari',
+        description:
+          'Join the VahanJankari Partner Program for Indian used car dealers and showrooms. One-time lifetime registration with discounted ₹20 RC and DL PDF reports.',
+      }),
+      buildBreadcrumbSchema(origin, [
+        { name: 'Home', path: '/' },
+        { name: 'Partner Program', path: '/partners' },
+      ]),
+    ];
+  }, [seoSettings.siteUrlOverride]);
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950">
+      <SeoHead pageKey="partners" jsonLd={partnerSchemas} />
       {/* Hero Banner */}
       <section className="border-b border-[#E2E8F0] dark:border-slate-800 bg-[#142B4A] text-white">
         <div className="mx-auto max-w-6xl px-4 py-14 sm:px-6 lg:px-8 lg:py-20">

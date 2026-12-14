@@ -23,27 +23,32 @@ import {
   buildFaqSchema,
   buildOrganizationSchema,
   buildWebApplicationSchema,
+  buildWebSiteSchema,
+  getCanonicalOrigin,
 } from '../../shared/seoConfig';
 
-const HERO_IMG = '/src/assets/images/hero_indian_highway_mobility_1796488621945.jpg';
-const VEHICLE_IMG = '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg';
-const DL_IMG = '/src/assets/images/card_driving_licence_desk_1796488623626.jpg';
+const HERO_IMG_WEBP = '/images/vahanjankari-hero-indian-highway.webp';
+const HERO_IMG = '/images/vahanjankari-hero-indian-highway.jpg';
+const VEHICLE_IMG_WEBP = '/images/vahanjankari-rc-verification.webp';
+const VEHICLE_IMG = '/images/vahanjankari-rc-verification.jpg';
+const DL_IMG_WEBP = '/images/vahanjankari-dl-verification.webp';
+const DL_IMG = '/images/vahanjankari-dl-verification.jpg';
 
 const HOME_GUIDE_LINKS = [
   {
     to: '/rc-verification-online',
     title: 'RC Verification Online',
-    desc: 'Check Indian vehicle RC status, insurance, PUC & PDF report.',
+    desc: 'Check Indian vehicle RC status, insurance, PUC & downloadable PDF report.',
   },
   {
     to: '/driving-licence-verification',
     title: 'Driving Licence Verification',
-    desc: 'Verify DL validity, COV classes & issuing RTO using DOB.',
+    desc: 'Verify DL validity, vehicle classes (MCWG/LMV) & issuing RTO using DOB.',
   },
   {
     to: '/vehicle-information',
     title: 'Vehicle Information Lookup',
-    desc: 'Inspect maker, model, fuel norm, registration year & hypothecation.',
+    desc: 'Find car & bike details by registration number (गाड़ी नंबर से जानकारी).',
   },
   {
     to: '/rto-code-list-india',
@@ -53,27 +58,38 @@ const HOME_GUIDE_LINKS = [
   {
     to: '/rc-status-check-guide',
     title: 'RC Status Check Guide',
-    desc: 'Step-by-step guide to verifying vehicle RC before buying used cars.',
+    desc: 'Step-by-step guide to checking RC status & hypothecation before buying used cars.',
   },
   {
     to: '/dl-status-check-guide',
     title: 'DL Status Check Guide',
-    desc: 'How to read Sarathi DL validity, renewal dates & transport endorsements.',
+    desc: 'How to verify Indian Driving Licence validity, renewal dates & transport classes.',
+  },
+  {
+    to: '/vehicle-registration-information',
+    title: 'Vehicle Registration Info',
+    desc: 'Indian RC rules, 15-year validity, BH series plates & number plate format.',
+  },
+  {
+    to: '/blog',
+    title: 'VahanJankari Blog & Guides',
+    desc: 'In-depth articles on RC download, DL check, RTO codes & vehicle documentation.',
   },
 ];
 
 export function HomePage() {
-  const { user, language, t, portalSettings, blogArticles } = usePortal();
+  const { user, language, t, portalSettings, seoSettings, blogArticles } = usePortal();
   const navigate = useNavigate();
 
   const homeJsonLd = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
+    const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
     return [
-      buildOrganizationSchema(origin),
-      buildWebApplicationSchema(origin),
+      buildOrganizationSchema(origin, seoSettings.siteName),
+      buildWebSiteSchema(origin, seoSettings.siteName),
+      buildWebApplicationSchema(origin, seoSettings.siteName),
       buildFaqSchema(t.home.faqs.map((f) => ({ question: f.q, answer: f.a }))),
     ];
-  }, [t.home.faqs]);
+  }, [seoSettings.siteName, seoSettings.siteUrlOverride, t.home.faqs]);
 
   const [quickReg, setQuickReg] = useState('');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -217,17 +233,19 @@ export function HomePage() {
             <div className="lg:col-span-6">
               <div className="relative h-64 sm:h-80 lg:h-full min-h-[340px] rounded-2xl overflow-hidden border border-[#E2E8F0] dark:border-slate-800 bg-navy-900 shadow-md">
                 {!heroImgFailed ? (
-                  <img
-                    src={HERO_IMG}
-                    alt="Modern Indian multi-lane highway infrastructure at morning daylight"
-                    width={960}
-                    height={640}
-                    fetchPriority="high"
-                    decoding="async"
-                    referrerPolicy="no-referrer"
-                    onError={() => setHeroImgFailed(true)}
-                    className="w-full h-full object-cover"
-                  />
+                  <picture>
+                    <source srcSet={HERO_IMG_WEBP} type="image/webp" />
+                    <img
+                      src={HERO_IMG}
+                      alt="VahanJankari Indian highway mobility — online RC verification and vehicle registration check across India"
+                      width={1376}
+                      height={768}
+                      fetchPriority="high"
+                      decoding="async"
+                      onError={() => setHeroImgFailed(true)}
+                      className="w-full h-full object-cover"
+                    />
+                  </picture>
                 ) : (
                   <div className="w-full h-full bg-navy-900 flex items-center justify-center p-8 text-white">
                     <ShieldCheck className="w-12 h-12 opacity-80" />
@@ -306,17 +324,19 @@ export function HomePage() {
           <article className="group surface-card surface-card-hover rounded-2xl overflow-hidden flex flex-col">
             <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-800 overflow-hidden border-b border-[#E2E8F0] dark:border-slate-800">
               {!vehicleImgFailed ? (
-                <img
-                  src={VEHICLE_IMG}
-                  alt="Modern dark navy passenger sedan inside clean architectural inspection courtyard"
-                  width={640}
-                  height={360}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setVehicleImgFailed(true)}
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
+                <picture>
+                  <source srcSet={VEHICLE_IMG_WEBP} type="image/webp" />
+                  <img
+                    src={VEHICLE_IMG}
+                    alt="Vehicle RC download and registration verification inspection service in India"
+                    width={1004}
+                    height={750}
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setVehicleImgFailed(true)}
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                  />
+                </picture>
               ) : (
                 <div className="w-full h-full bg-navy-900 flex items-center justify-center text-white">
                   <FileText className="w-10 h-10 opacity-80" />
@@ -351,17 +371,19 @@ export function HomePage() {
           <article className="group surface-card surface-card-hover rounded-2xl overflow-hidden flex flex-col">
             <div className="aspect-[16/9] bg-slate-100 dark:bg-slate-800 overflow-hidden border-b border-[#E2E8F0] dark:border-slate-800">
               {!dlImgFailed ? (
-                <img
-                  src={DL_IMG}
-                  alt="Navy verification portfolio folder and clean summary documents on stone desk"
-                  width={640}
-                  height={360}
-                  loading="lazy"
-                  decoding="async"
-                  referrerPolicy="no-referrer"
-                  onError={() => setDlImgFailed(true)}
-                  className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                />
+                <picture>
+                  <source srcSet={DL_IMG_WEBP} type="image/webp" />
+                  <img
+                    src={DL_IMG}
+                    alt="Indian Driving Licence check online and downloadable DL verification PDF folder"
+                    width={1004}
+                    height={750}
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setDlImgFailed(true)}
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                  />
+                </picture>
               ) : (
                 <div className="w-full h-full bg-navy-900 flex items-center justify-center text-white">
                   <ShieldCheck className="w-10 h-10 opacity-80" />
@@ -525,7 +547,7 @@ export function HomePage() {
               <span className="text-4xl font-extrabold text-white tabular-nums font-display">
                 ₹{reportPrice}
               </span>
-              <span className="text-xs text-slate-300">/ single report (UPI)</span>
+              <span className="text-xs text-slate-300">/ single report (UPI / Card / Net Banking)</span>
             </div>
             <ul className="mt-6 space-y-3.5 text-sm text-slate-200 flex-1">
               <li className="flex items-start gap-3">
@@ -610,7 +632,7 @@ export function HomePage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {HOME_GUIDE_LINKS.map((item) => (
             <Link
               key={item.to}
@@ -818,7 +840,7 @@ export function HomePage() {
                   required
                   value={contactForm.subject}
                   onChange={(e) => setContactForm((p) => ({ ...p, subject: e.target.value }))}
-                  placeholder="UTR verification or report query"
+                  placeholder="Payment confirmation or report query"
                   className="vj-input px-3.5 py-2.5 text-sm"
                 />
               </div>

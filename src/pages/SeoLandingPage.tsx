@@ -4,6 +4,8 @@ import { ArrowRight, CheckCircle2, ChevronDown, FileText, Search, ShieldCheck } 
 import {
   buildBreadcrumbSchema,
   buildFaqSchema,
+  buildWebPageSchema,
+  getCanonicalOrigin,
 } from '../../shared/seoConfig';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { SeoHead } from '../components/SeoHead';
@@ -79,36 +81,36 @@ const LANDING_CONFIGS: Record<SeoLandingSlug, LandingConfig> = {
     kicker: 'Vehicle Registration Verification · India',
     h1: 'RC Verification Online India — Check Vehicle RC Details & PDF',
     intro:
-      'Verify any Indian car, bike, commercial vehicle, or Bharat Series (BH) Registration Certificate online. Start with an instant free masked RC preview showing make, model, fuel type, and RTO, then unlock the complete PDF verification report after ₹40 UPI verification.',
+      'Verify any Indian car, bike, commercial vehicle, or Bharat Series (BH) Registration Certificate online (आरसी स्टेटस चेक). Start with an instant free masked RC preview showing make, model, fuel type, and RTO, then unlock the complete PDF verification summary via secure Cashfree online checkout (UPI, Cards, Net Banking).',
     ctaType: 'rc',
     sections: [
       {
         heading: 'What Details Can You Verify in an Online RC Check?',
-        body: 'An Indian Registration Certificate (RC) contains both public vehicle specifications and regulated compliance records. VahanJankari protects citizen privacy by masking sensitive fields during the free preview and unlocking the complete report only for verified orders.',
+        body: 'An Indian Registration Certificate (RC) contains vehicle specifications and compliance indicators. VahanJankari protects privacy by masking sensitive fields during the free preview and unlocking the structured informational PDF summary only for verified orders.',
         bullets: [
           'Free Masked Preview: Registration status, manufacturer, model, fuel type, vehicle class, registration year, issuing RTO, high-level insurance/PUC status, and masked owner/chassis identifiers.',
-          'Full Unlocked RC PDF Report: Owner name, ownership serial count, financier/hypothecation status, insurance provider & policy validity, PUC number & expiry, fitness validity, road tax status, full chassis & engine numbers, and official RC PDF where provided.',
+          'Full Unlocked RC PDF Summary: Available owner name, ownership serial count, financier/hypothecation status, insurance provider & policy validity, PUC number & expiry, fitness validity, road tax status, and downloadable PDF summary where provided.',
         ],
       },
       {
-        heading: 'When Should You Perform Online RC Verification?',
-        body: 'Running an independent RC check takes under a minute and prevents costly mistakes during high-value automotive transactions.',
+        heading: 'Required Information & Limitations',
+        body: 'You only need the Indian vehicle registration number (such as DL3CAB1234, MH12DE1433, or 22BH4821AA). VahanJankari is an independent private portal—not affiliated with MoRTH, Parivahan, NIC, or any RTO—and displays only permissible upstream data without accessing private government databases.',
         bullets: [
-          'Before buying a second-hand car or two-wheeler to confirm ownership serial count and active bank hypothecation.',
+          'Before buying a second-hand car or two-wheeler to check ownership count, fitness, and bank hypothecation.',
           'Before renewing motor insurance or PUC to verify exact policy dates and emission norms (BS-IV / BS-VI).',
-          'For fleet onboarding, commercial logistics compliance, and corporate vehicle audits.',
+          'For dealership inventory checks, fleet onboarding, and vehicle documentation reviews.',
         ],
       },
       {
         heading: 'How VahanJankari RC Verification Works',
-        body: 'Enter the vehicle number without spaces (for example DL3CAB1234, BR24AE5008, or 22BH4821AA). Review the free masked preview immediately. If you need the complete PDF summary, sign in, scan the ₹40 UPI QR code, submit your UTR reference, and download your unlocked PDF report from your private dashboard once verified.',
+        body: 'Enter the vehicle number without spaces (for example DL3CAB1234, MH12DE1433, or 22BH4821AA). Review the free masked preview immediately. If you need the downloadable PDF summary, sign in, complete secure ₹40 Cashfree online checkout (UPI, Card, Net Banking, or Wallet), and download your report automatically from your dashboard once payment is verified.',
       },
     ],
     faqs: [
       {
         question: 'Is RC verification free on VahanJankari?',
         answer:
-          'Yes. Every user receives a free masked RC preview showing registration status, vehicle manufacturer, model, fuel type, registration year, and RTO. A ₹40 fee applies only when you choose to unlock the complete PDF verification report.',
+          'Yes. Every user receives a free masked RC preview showing registration status, vehicle manufacturer, model, fuel type, registration year, and RTO. A ₹40 fee applies only when you choose to unlock the complete PDF summary.',
       },
       {
         question: 'Does online RC verification work for Bharat Series (BH) vehicles?',
@@ -125,7 +127,7 @@ const LANDING_CONFIGS: Record<SeoLandingSlug, LandingConfig> = {
       { to: '/vehicle-check', label: 'Open RC Download Tool', desc: 'Run a live RC lookup now' },
       { to: '/rc-status-check-guide', label: 'RC Status Check Guide', desc: 'Step-by-step RC guide' },
       { to: '/rto-code-list-india', label: 'RTO Code List India', desc: 'Browse all Indian state RTO codes' },
-      { to: '/blog/how-to-verify-rc-before-buying-used-car-india', label: 'Used Car RC Checklist', desc: 'Avoid loans & tampered chassis' },
+      { to: '/blog/how-to-download-rc-online-india', label: 'How to Download RC Online', desc: 'Complete step-by-step RC PDF guide' },
     ],
   },
   'driving-licence-verification': {
@@ -210,9 +212,9 @@ const LANDING_CONFIGS: Record<SeoLandingSlug, LandingConfig> = {
       },
     ],
     relatedLinks: [
-      { to: '/vehicle-check', label: 'Check Vehicle Number Now', desc: 'Free masked vehicle preview' },
+      { to: '/vehicle-check', label: 'Check Vehicle Number Now', desc: 'Free masked vehicle preview (गाड़ी नंबर से जानकारी)' },
       { to: '/vehicle-registration-information', label: 'Vehicle Registration Rules', desc: 'Number plates, fitness & road tax' },
-      { to: '/blog/how-to-check-vehicle-insurance-puc-fitness-status-online', label: 'Insurance & PUC Guide', desc: 'Avoid traffic e-challans' },
+      { to: '/blog/how-to-check-vehicle-registration-status-india', label: 'Check Vehicle Status Guide', desc: 'Active status, fuel & fitness details' },
     ],
   },
   'rto-code-list-india': {
@@ -273,8 +275,8 @@ const LANDING_CONFIGS: Record<SeoLandingSlug, LandingConfig> = {
         body: 'Confirm that the manufacturer, model, fuel type, registration year, and RTO match the physical vehicle before spending money on a full report. If a typo was entered, correct the number immediately at zero cost.',
       },
       {
-        heading: 'Step 3: Unlock the Full RC PDF Report via ₹40 UPI Verification',
-        body: 'When you need full compliance dates (Insurance policy expiry, PUC validity, Fitness valid upto, Road Tax, Financier/Hypothecation, Chassis & Engine numbers), generate a tracked order, pay ₹40 via the verified UPI QR code, submit your 12-digit UTR number, and download your report from your dashboard once verified.',
+        heading: 'Step 3: Unlock the Full RC PDF Summary via Secure Online Checkout',
+        body: 'When you need full compliance dates (Insurance policy expiry, PUC validity, Fitness valid upto, Road Tax, Financier/Hypothecation, and downloadable PDF), generate a tracked order, complete ₹40 payment via Cashfree checkout (UPI, Cards, Net Banking, or Wallets), and download your unlocked PDF summary automatically from your dashboard.',
       },
     ],
     faqs: [
@@ -284,9 +286,9 @@ const LANDING_CONFIGS: Record<SeoLandingSlug, LandingConfig> = {
           'ACTIVE means the vehicle registration is currently valid in the transport registry. EXPIRED or fitness lapsed indicates the 15-year private validity (or commercial fitness period) has ended and requires RTO renewal.',
       },
       {
-        question: 'How long does UPI payment verification take?',
+        question: 'How quickly does my RC PDF unlock after payment?',
         answer:
-          'Once you submit your UTR reference (and optional screenshot), our verification desk confirms the credited amount manually during working hours and unlocks both the on-screen report and downloadable PDF immediately.',
+          'Once Cashfree confirms your payment status server-side as PAID, VahanJankari automatically unlocks both the on-screen summary and downloadable PDF inside your Dashboard.',
       },
     ],
     relatedLinks: [
@@ -380,13 +382,13 @@ const LANDING_CONFIGS: Record<SeoLandingSlug, LandingConfig> = {
 export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
   const config = LANDING_CONFIGS[slug];
   const navigate = useNavigate();
-  const { portalSettings } = usePortal();
+  const { portalSettings, seoSettings } = usePortal();
 
   const [quickReg, setQuickReg] = useState('');
   const [rtoFilter, setRtoFilter] = useState('');
   const [openFaq, setOpenFaq] = useState<number | null>(0);
 
-  const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
+  const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
 
   const breadcrumbItems = useMemo(
     () => [
@@ -398,10 +400,15 @@ export function SeoLandingPage({ slug }: { slug: SeoLandingSlug }) {
 
   const jsonLd = useMemo(
     () => [
+      buildWebPageSchema(origin, {
+        path: config.path,
+        title: config.h1,
+        description: config.intro,
+      }),
       buildBreadcrumbSchema(origin, breadcrumbItems),
       buildFaqSchema(config.faqs),
     ],
-    [origin, breadcrumbItems, config.faqs],
+    [origin, config.path, config.h1, config.intro, breadcrumbItems, config.faqs],
   );
 
   const filteredRtos = useMemo(() => {

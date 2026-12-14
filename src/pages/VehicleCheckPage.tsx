@@ -24,7 +24,11 @@ import {
 import { SeoHead } from '../components/SeoHead';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { PageTransition } from '../components/ui/MotionPrimitives';
-import { buildBreadcrumbSchema } from '../../shared/seoConfig';
+import {
+  buildBreadcrumbSchema,
+  buildWebPageSchema,
+  getCanonicalOrigin,
+} from '../../shared/seoConfig';
 
 const INDIAN_RC_REGEX =
   /^([A-Z]{2}[0-9]{1,2}[A-Z]{0,3}[0-9]{4}|[0-9]{2}BH[0-9]{4}[A-Z]{1,2})$/;
@@ -34,6 +38,7 @@ export function VehicleCheckPage() {
     user,
     t,
     portalSettings,
+    seoSettings,
     openAuthModal,
     effectiveReportPrice,
     isApprovedPartner,
@@ -215,9 +220,17 @@ export function VehicleCheckPage() {
   );
 
   const breadcrumbJsonLd = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
-    return buildBreadcrumbSchema(origin, breadcrumbItems);
-  }, [breadcrumbItems]);
+    const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
+    return [
+      buildWebPageSchema(origin, {
+        path: '/vehicle-check',
+        title: 'RC Download & Vehicle Registration Check Online | VahanJankari',
+        description:
+          'Enter any Indian vehicle number to view a free masked RC preview including RTO, fuel type, insurance status, and unlock a downloadable RC PDF summary online.',
+      }),
+      buildBreadcrumbSchema(origin, breadcrumbItems),
+    ];
+  }, [breadcrumbItems, seoSettings.siteUrlOverride]);
 
   return (
     <PageTransition className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-10">

@@ -4,7 +4,8 @@ import { ArrowLeft } from 'lucide-react';
 import { SeoHead } from '../components/SeoHead';
 import { Breadcrumbs } from '../components/Breadcrumbs';
 import { PageTransition } from '../components/ui/MotionPrimitives';
-import { buildBreadcrumbSchema } from '../../shared/seoConfig';
+import { buildBreadcrumbSchema, getCanonicalOrigin } from '../../shared/seoConfig';
+import { usePortal } from '../context/PortalContext';
 
 const LEGAL_DOCS: Record<
   string,
@@ -65,20 +66,20 @@ const LEGAL_DOCS: Record<
     ],
   },
   refund: {
-    title: 'Refund & UPI UTR Verification Policy',
+    title: 'Refund & Payment Verification Policy',
     updated: 'December 2026',
     sections: [
       {
         heading: 'Duplicate Payment Protection',
-        body: 'Our platform prevents duplicate active orders for the same lookup and blocks reuse of previously submitted UTR numbers. If you accidentally transferred funds twice for the same order, submit a support ticket with both UTR numbers.',
+        body: 'Our platform prevents duplicate active orders for the same lookup and verifies every Cashfree payment transaction cryptographically on the server. If you were accidentally debited twice for the same order, submit a support ticket with both Order IDs.',
       },
       {
         heading: 'Eligible Refunds',
-        body: 'If a verified UPI payment cannot be fulfilled due to an upstream API outage or unavailable full record, an administrator will process a manual UPI reversal and record the refund UTR reference directly in your Dashboard.',
+        body: 'If a verified PAID order cannot be fulfilled due to an upstream API outage or unavailable full record, our support team will process a refund back to the original payment source and record the refund reference in your Dashboard.',
       },
       {
         heading: 'Unlocked Reports',
-        body: 'Once a complete PDF verification report has been verified and unlocked for download, the ₹40 service fee is non-refundable.',
+        body: 'Once a complete informational PDF verification summary has been verified and unlocked for download, the ₹40 service fee is non-refundable.',
       },
     ],
   },
@@ -86,6 +87,7 @@ const LEGAL_DOCS: Record<
 
 export function LegalPage() {
   const { docType } = useParams<{ docType: string }>();
+  const { seoSettings } = usePortal();
   const safeKey = docType && LEGAL_DOCS[docType] ? docType : 'disclaimer';
   const doc = LEGAL_DOCS[safeKey];
 
@@ -98,9 +100,9 @@ export function LegalPage() {
   );
 
   const breadcrumbJsonLd = useMemo(() => {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in';
+    const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
     return buildBreadcrumbSchema(origin, breadcrumbItems);
-  }, [breadcrumbItems]);
+  }, [breadcrumbItems, seoSettings.siteUrlOverride]);
 
   return (
     <PageTransition className="max-w-3xl mx-auto px-4 sm:px-6 lg:px-8 py-12">

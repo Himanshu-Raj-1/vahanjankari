@@ -1,15 +1,19 @@
+export type SeoChangeFreq = 'daily' | 'weekly' | 'monthly' | 'yearly';
+
 export interface SeoPageConfig {
   pageKey: string;
   path: string;
+  label?: string;
   title: string;
   description: string;
   keywords: string;
-  canonicalPath: string;
-  ogImage: string;
+  canonicalPath?: string;
+  ogImage?: string;
   indexable: boolean;
   priority: string;
-  changefreq: 'daily' | 'weekly' | 'monthly';
-  pageType: 'website' | 'article' | 'guide' | 'tool' | 'legal' | 'private';
+  changefreq: SeoChangeFreq;
+  pageType?: 'website' | 'article';
+  updatedAt?: string | null;
 }
 
 export interface SeoGlobalSettings {
@@ -18,7 +22,7 @@ export interface SeoGlobalSettings {
   siteUrlOverride: string;
   googleSiteVerification: string;
   googleAnalyticsId: string;
-  updatedBy: string;
+  updatedBy?: string;
 }
 
 export interface BlogArticleRecord {
@@ -39,31 +43,52 @@ export interface BlogArticleRecord {
   updatedAtIso: string;
 }
 
-export const DEFAULT_SITE_NAME = 'VahanJankari';
-export const DEFAULT_OG_IMAGE = '/src/assets/images/hero_indian_highway_mobility_1796488621945.jpg';
+export const PRIMARY_CANONICAL_ORIGIN = 'https://vahanjankari.com';
+export const DEFAULT_OG_IMAGE = '/images/vahanjankari-og-cover.jpg';
+export const DEFAULT_LOGO_IMAGE = '/android-chrome-512x512.png';
+
+export const PRIVATE_NOINDEX_PREFIXES = [
+  '/admin',
+  '/dashboard',
+  '/payment',
+  '/payment-order',
+  '/auth',
+  '/login',
+  '/api',
+  '/partner/dashboard',
+  '/partner/status',
+  '/partner/rc',
+  '/partner/dl',
+  '/partner/downloads',
+  '/partner/payments',
+  '/partner/profile',
+  '/partner/notifications',
+  '/partner/support',
+  '/partner/login',
+  '/partner/register',
+];
 
 export const DEFAULT_SEO_GLOBAL_SETTINGS: SeoGlobalSettings = {
-  siteName: DEFAULT_SITE_NAME,
+  siteName: 'VahanJankari',
   defaultOgImage: DEFAULT_OG_IMAGE,
-  siteUrlOverride: '',
+  siteUrlOverride: PRIMARY_CANONICAL_ORIGIN,
   googleSiteVerification: '',
   googleAnalyticsId: '',
   updatedBy: 'system',
 };
 
-export const PRIVATE_NOINDEX_PREFIXES = ['/admin', '/dashboard', '/payment', '/api', '/login'];
-
 export const DEFAULT_SEO_PAGES: SeoPageConfig[] = [
   {
     pageKey: 'home',
     path: '/',
-    title: 'VahanJankari — RC Verification & Driving Licence Check India',
+    label: 'Homepage',
+    title: 'VahanJankari – RC Verification & Driving Licence Check India',
     description:
-      'Check Indian vehicle RC registration details and Driving Licence status online with instant free masked previews and downloadable PDF reports at VahanJankari.',
+      'Check Indian vehicle RC details, registration status, RTO codes, and driving licence validity online with free masked previews and downloadable PDF summaries.',
     keywords:
-      'VahanJankari, RC verification online, driving licence verification India, vehicle information by number, RTO check India',
-    canonicalPath: '/',
+      'VahanJankari, RC verification online India, RC download online, vehicle check online, driving licence check online, DL download online, RTO code list India, गाड़ी नंबर से जानकारी, गाड़ी की जानकारी, वाहन की जानकारी, आरसी डाउनलोड, आरसी स्टेटस चेक, ड्राइविंग लाइसेंस चेक, वाहन रजिस्ट्रेशन चेक',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/',
     indexable: true,
     priority: '1.0',
     changefreq: 'daily',
@@ -72,510 +97,692 @@ export const DEFAULT_SEO_PAGES: SeoPageConfig[] = [
   {
     pageKey: 'vehicle-check',
     path: '/vehicle-check',
+    label: 'RC Download & Vehicle Check Tool',
     title: 'RC Download & Vehicle Registration Check Online | VahanJankari',
     description:
-      'Enter any Indian vehicle registration or Bharat Series (BH) number to view an instant free RC preview and unlock a complete downloadable RC PDF report.',
+      'Enter any Indian vehicle number to view a free masked RC preview including RTO, fuel type, insurance status, and unlock a downloadable RC PDF summary online.',
     keywords:
-      'RC download online, vehicle registration check, RC details by vehicle number, BH series RC check, Indian RTO vehicle lookup',
+      'RC download online, vehicle check online, vehicle registration check India, RC status check online, गाड़ी नंबर से जानकारी, आरसी डाउनलोड, वाहन रजिस्ट्रेशन चेक',
+    ogImage: '/images/vahanjankari-rc-verification.jpg',
     canonicalPath: '/vehicle-check',
-    ogImage: '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg',
     indexable: true,
     priority: '0.95',
     changefreq: 'daily',
-    pageType: 'tool',
+    pageType: 'website',
   },
   {
     pageKey: 'driving-licence',
     path: '/driving-licence',
+    label: 'DL Download & Driving Licence Check Tool',
     title: 'DL Download & Driving Licence Check Online | VahanJankari',
     description:
-      'Verify Indian Driving Licence validity, authorised vehicle classes (COV), issuing RTO, and licence status online using DL number and date of birth.',
+      'Verify Indian Driving Licence validity, issuing RTO, vehicle classes (MCWG, LMV, Transport), and licence status online with DL number and date of birth.',
     keywords:
-      'DL download online, driving licence check India, verify DL number and DOB, Sarathi DL status, Indian driving licence PDF',
+      'DL download online, driving licence check online, driving licence verification India, DL status check by number, ड्राइविंग लाइसेंस चेक, ड्राइविंग लाइसेंस डाउनलोड',
+    ogImage: '/images/vahanjankari-dl-verification.jpg',
     canonicalPath: '/driving-licence',
-    ogImage: '/src/assets/images/card_driving_licence_desk_1796488623626.jpg',
     indexable: true,
     priority: '0.95',
     changefreq: 'daily',
-    pageType: 'tool',
+    pageType: 'website',
   },
   {
     pageKey: 'rc-verification-online',
     path: '/rc-verification-online',
-    title: 'RC Verification Online India — Check Vehicle RC Status & PDF',
+    label: 'RC Verification Online India',
+    title: 'RC Verification Online India – Check Vehicle RC Status & PDF',
     description:
-      'Complete guide and online tool for RC verification in India. Check vehicle make, model, fuel type, RTO office, insurance, PUC, fitness, and RC PDF report.',
+      'Verify Indian vehicle RC status online by registration number. Review RTO office, fitness, hypothecation, and insurance indicators before unlocking a PDF report.',
     keywords:
-      'RC verification online, online RC check India, vehicle RC status, verify registration certificate, used car RC verification',
+      'RC verification online India, check vehicle RC status online, RC download PDF online, used car RC verification, आरसी स्टेटस चेक, गाड़ी का आरसी चेक',
+    ogImage: '/images/vahanjankari-rc-verification.jpg',
     canonicalPath: '/rc-verification-online',
-    ogImage: '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg',
     indexable: true,
     priority: '0.9',
     changefreq: 'weekly',
-    pageType: 'guide',
+    pageType: 'website',
   },
   {
     pageKey: 'driving-licence-verification',
     path: '/driving-licence-verification',
-    title: 'Driving Licence Verification Online India — Check DL Validity',
+    label: 'Driving Licence Verification Online',
+    title: 'Driving Licence Verification Online India – Check DL Validity',
     description:
-      'Verify Indian Driving Licence authenticity, transport and non-transport validity dates, COV vehicle categories, and issuing RTO online with VahanJankari.',
+      'Run online Driving Licence verification in India using DL number and DOB. Check active status, transport or non-transport validity, vehicle classes, and RTO.',
     keywords:
-      'driving licence verification, DL verification India, check driving licence online, verify driver licence validity, COV vehicle classes',
+      'driving licence verification online India, check DL validity online, Indian DL verification PDF, driver licence check for employers, ड्राइविंग लाइसेंस चेक ऑनलाइन',
+    ogImage: '/images/vahanjankari-dl-verification.jpg',
     canonicalPath: '/driving-licence-verification',
-    ogImage: '/src/assets/images/card_driving_licence_desk_1796488623626.jpg',
     indexable: true,
     priority: '0.9',
     changefreq: 'weekly',
-    pageType: 'guide',
+    pageType: 'website',
   },
   {
     pageKey: 'vehicle-information',
     path: '/vehicle-information',
+    label: 'Vehicle Information by Registration Number',
     title: 'Vehicle Information by Registration Number India | VahanJankari',
     description:
-      'Look up Indian vehicle information by registration number including manufacturer, model, registration year, fuel norms, insurance status, PUC, and RTO details.',
+      'Find Indian vehicle details by registration number online—maker, model, fuel type, registration year, RTO city, insurance validity, and masked RC preview.',
     keywords:
-      'vehicle information India, car details by number plate, bike registration details, vehicle info check, Vahan vehicle details',
-    canonicalPath: '/vehicle-information',
+      'vehicle information by registration number, car details by number plate India, bike information by registration number, गाड़ी नंबर से जानकारी, गाड़ी की जानकारी, वाहन की जानकारी',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/vehicle-information',
     indexable: true,
     priority: '0.9',
     changefreq: 'weekly',
-    pageType: 'guide',
+    pageType: 'website',
   },
   {
     pageKey: 'rto-code-list-india',
     path: '/rto-code-list-india',
-    title: 'RTO Code List India (State-Wise Vehicle Registration Codes)',
+    label: 'RTO Code List India',
+    title: 'RTO Code List India – State-Wise Vehicle Registration Codes',
     description:
-      'Searchable Indian state-wise RTO code list covering MH, DL, UP, BR, KA, TN, GJ, RJ, WB, TS, HR, PB, MP and Bharat Series (BH) registration prefixes.',
+      'Explore the state-wise Indian RTO code list for MH, DL, KA, UP, HR, GJ, TN, WB, RJ, MP, BR, and BH series plates. Decode any vehicle number prefix fast.',
     keywords:
-      'RTO code list India, Indian vehicle state codes, RTO number lookup, DL MH BR UP KA RTO codes, BH series code',
-    canonicalPath: '/rto-code-list-india',
+      'RTO code list India, state wise RTO codes India, vehicle number plate state codes, Indian RTO office code directory, आरटीओ कोड लिस्ट भारत',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/rto-code-list-india',
     indexable: true,
-    priority: '0.9',
-    changefreq: 'weekly',
-    pageType: 'guide',
+    priority: '0.88',
+    changefreq: 'monthly',
+    pageType: 'website',
   },
   {
     pageKey: 'rc-status-check-guide',
     path: '/rc-status-check-guide',
-    title: 'RC Status Check Guide India — Step-by-Step Verification Help',
+    label: 'RC Status Check Guide India',
+    title: 'RC Status Check Guide India – Step-by-Step Verification',
     description:
-      'Step-by-step guide to checking vehicle RC status, understanding active vs expired fitness, hypothecation checks, and downloading verified RC reports.',
+      'Step-by-step guide to checking Indian RC status online, verifying hypothecation, fitness validity, NOC readiness, and downloading an RC summary PDF.',
     keywords:
-      'RC status check guide, how to check RC status online, vehicle RC verification steps, hypothecation status check, RC active check',
+      'RC status check guide India, how to check RC status online, RC active status check, आरसी स्टेटस कैसे चेक करें, वाहन रजिस्ट्रेशन चेक',
+    ogImage: '/images/vahanjankari-rc-verification.jpg',
     canonicalPath: '/rc-status-check-guide',
-    ogImage: '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg',
     indexable: true,
     priority: '0.85',
-    changefreq: 'weekly',
-    pageType: 'guide',
+    changefreq: 'monthly',
+    pageType: 'website',
   },
   {
     pageKey: 'dl-status-check-guide',
     path: '/dl-status-check-guide',
-    title: 'DL Status Check Guide India — How to Check Driving Licence',
+    label: 'DL Status Check Guide India',
+    title: 'DL Status Check Guide India – How to Check Driving Licence',
     description:
-      'Learn how to check Indian Driving Licence status using your DL number and date of birth, understand COV categories, and verify transport validity dates.',
+      'Learn how to check Driving Licence status online in India, verify NT and TR expiry dates, decode vehicle classes, and download an informational DL PDF summary.',
     keywords:
-      'DL status check guide, how to verify driving licence India, DL number format India, check DL validity online, Sarathi guide',
+      'DL status check guide India, how to check driving licence status, driving licence expiry check online, ड्राइविंग लाइसेंस स्टेटस चेक',
+    ogImage: '/images/vahanjankari-dl-verification.jpg',
     canonicalPath: '/dl-status-check-guide',
-    ogImage: '/src/assets/images/card_driving_licence_desk_1796488623626.jpg',
     indexable: true,
     priority: '0.85',
-    changefreq: 'weekly',
-    pageType: 'guide',
+    changefreq: 'monthly',
+    pageType: 'website',
   },
   {
     pageKey: 'vehicle-registration-information',
     path: '/vehicle-registration-information',
-    title: 'Vehicle Registration Information India — RC Rules & Format',
+    label: 'Vehicle Registration Information India',
+    title: 'Vehicle Registration Information India – RC Rules & Format',
     description:
-      'Understand Indian vehicle registration number formats, state RTO codes, Bharat Series (BH) plates, road tax, fitness validity, and RC verification essentials.',
+      'Understand Indian vehicle registration numbers, state RTO codes, BH series rules, 15-year private RC validity, fitness renewals, and ownership transfer steps.',
     keywords:
-      'vehicle registration information, Indian number plate format, RC registration rules India, road tax and fitness validity, vehicle registration guide',
-    canonicalPath: '/vehicle-registration-information',
+      'vehicle registration information India, Indian RC rules and format, BH series registration number rules, वाहन पंजीकरण जानकारी भारत',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/vehicle-registration-information',
     indexable: true,
     priority: '0.85',
-    changefreq: 'weekly',
-    pageType: 'guide',
+    changefreq: 'monthly',
+    pageType: 'website',
   },
   {
     pageKey: 'blog',
     path: '/blog',
-    title: 'VahanJankari Blog — RC, Driving Licence & Indian RTO Guides',
+    label: 'VahanJankari Blog',
+    title: 'VahanJankari Blog – RC, Driving Licence & RTO Guides',
     description:
-      'Practical guides on Indian vehicle RC verification, used car checks, Driving Licence renewal rules, Bharat Series (BH) plates, insurance, and PUC compliance.',
+      'Read practical Indian guides on RC download online, vehicle registration status checks, driving licence validity, RTO code lists, and used car inspection.',
     keywords:
-      'VahanJankari blog, Indian RTO guides, RC verification tips, driving licence rules India, vehicle compliance guides',
-    canonicalPath: '/blog',
+      'VahanJankari blog, RC verification guides India, driving licence guides India, RTO rules blog India, वाहन जानकारी ब्लॉग',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/blog',
     indexable: true,
     priority: '0.85',
     changefreq: 'weekly',
     pageType: 'website',
   },
   {
+    pageKey: 'partners',
+    path: '/partners',
+    label: 'Dealer Partner Program',
+    title: 'Dealer Partner Program – Bulk RC & DL Check | VahanJankari',
+    description:
+      'Join the VahanJankari Partner Program for Indian used car dealers and showrooms. One-time lifetime registration with discounted ₹20 RC and DL PDF reports.',
+    keywords:
+      'VahanJankari partner program, used car dealer RC verification India, bulk RC check for dealers, car showroom vehicle verification',
+    ogImage: '/images/vahanjankari-rc-verification.jpg',
+    canonicalPath: '/partners',
+    indexable: true,
+    priority: '0.75',
+    changefreq: 'monthly',
+    pageType: 'website',
+  },
+  {
+    pageKey: 'partner-terms',
+    path: '/partner/terms',
+    label: 'Partner Program Terms & Conditions',
+    title: 'Partner Program Terms & Conditions | VahanJankari',
+    description:
+      'Read the VahanJankari Partner Program terms covering dealer eligibility, one-time registration fee, lifetime access, and lawful RC/DL verification usage.',
+    keywords: 'VahanJankari partner terms, dealer verification policy India',
+    ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/partner/terms',
+    indexable: true,
+    priority: '0.4',
+    changefreq: 'yearly',
+    pageType: 'website',
+  },
+  {
+    pageKey: 'partner-privacy',
+    path: '/partner/privacy',
+    label: 'Partner Program Privacy Policy',
+    title: 'Partner Privacy & Data Security Policy | VahanJankari',
+    description:
+      'Learn how VahanJankari protects dealer partner KYC documents, account credentials, and RC/DL verification history with strict access controls.',
+    keywords: 'VahanJankari partner privacy, dealer KYC privacy policy',
+    ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/partner/privacy',
+    indexable: true,
+    priority: '0.4',
+    changefreq: 'yearly',
+    pageType: 'website',
+  },
+  {
     pageKey: 'legal-disclaimer',
     path: '/legal/disclaimer',
-    title: 'Third-Party Disclaimer | VahanJankari Verification Portal',
+    label: 'Third-Party Disclaimer',
+    title: 'Third-Party Information Disclaimer | VahanJankari',
     description:
-      'Read VahanJankari third-party disclaimer clarifying independent informational vehicle RC and Driving Licence report services.',
-    keywords: 'VahanJankari disclaimer, third-party vehicle report notice',
-    canonicalPath: '/legal/disclaimer',
+      'VahanJankari is an independent private information portal not affiliated with MoRTH, Parivahan, NIC, or any Indian RTO. Read our full disclaimer.',
+    keywords: 'VahanJankari disclaimer, third-party RC information portal',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/legal/disclaimer',
     indexable: true,
-    priority: '0.3',
-    changefreq: 'monthly',
-    pageType: 'legal',
+    priority: '0.4',
+    changefreq: 'yearly',
+    pageType: 'website',
   },
   {
     pageKey: 'legal-privacy',
     path: '/legal/privacy',
+    label: 'Privacy Policy',
     title: 'Privacy & Data Retention Policy | VahanJankari',
     description:
-      'Learn how VahanJankari protects user accounts, masks sensitive vehicle and licence fields, and isolates private report orders from search engines.',
-    keywords: 'VahanJankari privacy policy, vehicle data privacy India',
-    canonicalPath: '/legal/privacy',
+      'Learn how VahanJankari protects user accounts, search history, Cashfree payment records, and unlocked RC and DL PDF reports.',
+    keywords: 'VahanJankari privacy policy, vehicle lookup privacy India',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/legal/privacy',
     indexable: true,
-    priority: '0.3',
-    changefreq: 'monthly',
-    pageType: 'legal',
+    priority: '0.4',
+    changefreq: 'yearly',
+    pageType: 'website',
   },
   {
     pageKey: 'legal-terms',
     path: '/legal/terms',
-    title: 'Terms of Service | VahanJankari Verification Portal',
+    label: 'Terms of Service',
+    title: 'Terms of Service | VahanJankari India',
     description:
-      'Review VahanJankari terms of service covering lawful RC and Driving Licence lookup usage, report pricing, and verification policies.',
-    keywords: 'VahanJankari terms of service, RC check terms',
-    canonicalPath: '/legal/terms',
+      'Review VahanJankari terms of service for lawful Indian vehicle RC verification, driving licence checks, online checkout, and informational PDF downloads.',
+    keywords: 'VahanJankari terms of service, RC verification terms India',
     ogImage: DEFAULT_OG_IMAGE,
+    canonicalPath: '/legal/terms',
     indexable: true,
-    priority: '0.3',
-    changefreq: 'monthly',
-    pageType: 'legal',
+    priority: '0.4',
+    changefreq: 'yearly',
+    pageType: 'website',
   },
   {
     pageKey: 'legal-refund',
     path: '/legal/refund',
-    title: 'Refund & UPI UTR Verification Policy | VahanJankari',
+    label: 'Refund & Payment Verification Policy',
+    title: 'Refund & Payment Verification Policy | VahanJankari',
     description:
-      'Understand VahanJankari manual UPI QR verification, duplicate payment protection, and refund eligibility for RC and DL PDF reports.',
-    keywords: 'VahanJankari refund policy, UPI UTR verification policy',
+      'Read VahanJankari refund rules, duplicate order protection, Cashfree server-side payment confirmation, and support resolution timelines.',
+    keywords: 'VahanJankari refund policy, Cashfree payment refund India',
+    ogImage: DEFAULT_OG_IMAGE,
     canonicalPath: '/legal/refund',
-    ogImage: DEFAULT_OG_IMAGE,
     indexable: true,
-    priority: '0.3',
-    changefreq: 'monthly',
-    pageType: 'legal',
-  },
-  // Strictly private routes — NEVER indexable
-  {
-    pageKey: 'dashboard',
-    path: '/dashboard',
-    title: 'Customer Dashboard | VahanJankari',
-    description: 'Private VahanJankari customer dashboard for orders, UTR status, and unlocked PDF reports.',
-    keywords: '',
-    canonicalPath: '/dashboard',
-    ogImage: DEFAULT_OG_IMAGE,
-    indexable: false,
-    priority: '0.0',
-    changefreq: 'monthly',
-    pageType: 'private',
-  },
-  {
-    pageKey: 'admin',
-    path: '/admin',
-    title: 'Admin Console | VahanJankari',
-    description: 'Private VahanJankari administrative operations console.',
-    keywords: '',
-    canonicalPath: '/admin',
-    ogImage: DEFAULT_OG_IMAGE,
-    indexable: false,
-    priority: '0.0',
-    changefreq: 'monthly',
-    pageType: 'private',
-  },
-  {
-    pageKey: 'payment',
-    path: '/payment',
-    title: 'Order Verification | VahanJankari',
-    description: 'Private VahanJankari UPI payment and unlocked report order page.',
-    keywords: '',
-    canonicalPath: '/payment',
-    ogImage: DEFAULT_OG_IMAGE,
-    indexable: false,
-    priority: '0.0',
-    changefreq: 'monthly',
-    pageType: 'private',
+    priority: '0.4',
+    changefreq: 'yearly',
+    pageType: 'website',
   },
 ];
 
 export const DEFAULT_BLOG_ARTICLES: BlogArticleRecord[] = [
   {
-    articleId: 'seed-used-car-rc-verification',
+    articleId: 'POST-RC-DOWNLOAD-INDIA',
+    slug: 'how-to-download-rc-online-india',
+    title: 'How to Download RC Online in India (Step-by-Step Guide)',
+    description:
+      'Step-by-step guide to checking vehicle registration records and downloading an informational RC summary PDF online in India using your registration number.',
+    category: 'RC Download',
+    keywords:
+      'how to download RC online in India, RC download online, आरसी डाउनलोड ऑनलाइन, vehicle RC PDF summary India',
+    featuredImage: '/images/vahanjankari-rc-verification.jpg',
+    featuredImageAlt: 'Vehicle Registration Certificate RC download online guide for India',
+    author: 'VahanJankari Editorial Desk',
+    readingTimeMinutes: 5,
+    status: 'published',
+    publishedAtIso: '2026-12-10T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
+    faqs: [
+      {
+        question: 'What information do I need to check and download an RC summary online?',
+        answer:
+          'You only need the Indian vehicle registration number (such as DL3CAB1234, MH12DE1433, or a Bharat Series plate like 22BH4821AA). You can view a free masked preview before paying for a full PDF summary.',
+      },
+      {
+        question: 'Is an RC PDF summary from VahanJankari an official government smart card?',
+        answer:
+          'No. VahanJankari is an independent private portal providing informational RC summaries for reference and verification. Official government digital RCs are issued through DigiLocker and Parivahan Sewa.',
+      },
+    ],
+    content: `## Why Keep a Digital RC Copy Accessible?
+Every registered motor vehicle in India carries a Registration Certificate (RC) issued by the local Regional Transport Office (RTO). Having an up-to-date digital summary helps during used vehicle inspections, insurance policy renewals, loan closure checks, and fleet documentation reviews.
+
+## What You Need Before Checking Your RC Online
+All you need is the exact Indian vehicle registration number printed on the number plate—either a standard state format such as MH12DE1433 or DL3CAB1234, or a Bharat Series plate such as 22BH4821AA. No paperwork upload is required to view the initial masked preview.
+
+## Step-by-Step Process on VahanJankari
+- Open the RC Download & Vehicle Check page and enter your registration number without spaces or hyphens.
+- Review the free masked preview immediately—confirming the vehicle manufacturer, model, fuel type, registration status, and registering RTO office.
+- If you need a structured informational PDF summary for your records, sign in and complete secure online checkout via UPI, Card, or Net Banking.
+- Once payment is verified server-side, your downloadable RC PDF summary unlocks automatically inside your dashboard.
+
+## Independent Portal Disclaimer
+VahanJankari is an independent private portal and is not affiliated with MoRTH, Parivahan, NIC, or any RTO. Informational PDF summaries are designed for convenient verification and reference.`,
+  },
+  {
+    articleId: 'POST-VEHICLE-REG-STATUS',
+    slug: 'how-to-check-vehicle-registration-status-india',
+    title: 'How to Check Vehicle Registration Status Online in India',
+    description:
+      'Check whether an Indian vehicle RC is active, expired, or suspended online. Learn what registration status fields mean and how to verify vehicle details accurately.',
+    category: 'RC Status',
+    keywords:
+      'how to check vehicle registration status India, वाहन रजिस्ट्रेशन चेक, आरसी स्टेटस चेक, vehicle status by registration number',
+    featuredImage: '/images/vahanjankari-hero-indian-highway.jpg',
+    featuredImageAlt: 'Checking vehicle registration status online across Indian highways and RTOs',
+    author: 'VahanJankari Editorial Desk',
+    readingTimeMinutes: 5,
+    status: 'published',
+    publishedAtIso: '2026-12-09T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
+    faqs: [
+      {
+        question: 'What does an ACTIVE vehicle registration status indicate?',
+        answer:
+          'ACTIVE confirms that the vehicle registration is currently valid in the transport registry and has not been cancelled or suspended by the registering RTO.',
+      },
+      {
+        question: 'Can I check vehicle registration status for bikes and commercial vehicles too?',
+        answer:
+          'Yes. Standard state plates and BH-series plates for two-wheelers, private cars, and commercial vehicles across India are all supported.',
+      },
+    ],
+    content: `## What Does Vehicle Registration Status Tell You?
+A vehicle's registration status confirms whether the car, motorcycle, or commercial vehicle is legally active under its assigned RTO record. Common statuses include ACTIVE, SUSPENDED, CANCELLED, or EXPIRED when a 15-year private registration has not completed fitness renewal.
+
+## Key Details to Cross-Check During an RC Status Lookup
+When checking vehicle information by registration number (गाड़ी नंबर से जानकारी), always compare these details against the physical vehicle and seller paperwork:
+- Registration Status: Confirm it shows ACTIVE with no unexplained RTO remarks.
+- Registration Date & Fitness Upto: Private petrol/diesel vehicles carry 15-year initial validity in most states (with NCR regional rules applying separately).
+- Fuel Type & Emission Norm: Verify BS-IV / BS-VI and whether a CNG or LPG retrofit is officially endorsed on the RC.
+- Registering RTO Office: Confirm the RTO city matches the first four characters of the registration plate.
+
+## How to Run a Quick Check Online
+Enter the registration number on the VahanJankari Vehicle Check page to inspect the free masked preview before paying anything. This confirms the exact vehicle record exists before you choose to unlock a complete downloadable PDF summary.`,
+  },
+  {
+    articleId: 'POST-USED-CAR-RC',
     slug: 'how-to-verify-rc-before-buying-used-car-india',
-    title: 'How to Verify Vehicle RC Details Before Buying a Used Car in India',
+    title: 'How to Verify RC Details Online Before Buying a Used Vehicle in India',
     description:
-      'A practical pre-purchase checklist for verifying vehicle RC registration status, hypothecation, chassis match, insurance validity, and ownership count in India.',
+      'Verify RC status, hypothecation, insurance, fuel type, and registration date online before purchasing a used car or two-wheeler anywhere in India.',
+    category: 'Used Vehicle Verification',
     keywords:
-      'used car RC verification India, check hypothecation before buying car, RC owner serial number, chassis number match',
-    category: 'RC Verification',
+      'how to verify RC details online, used car RC check India, RC verification online India, गाड़ी की जानकारी नंबर से',
+    featuredImage: '/images/vahanjankari-rc-verification.jpg',
+    featuredImageAlt: 'Inspecting RC details before buying a pre-owned car in India',
     author: 'VahanJankari Editorial Desk',
-    featuredImage: '/src/assets/images/card_vehicle_rc_inspection_1796488622675.jpg',
-    featuredImageAlt: 'Vehicle Registration Certificate inspection before buying a used car in India',
-    readingTimeMinutes: 5,
+    readingTimeMinutes: 6,
     status: 'published',
-    publishedAtIso: '2026-11-18T09:00:00.000Z',
-    updatedAtIso: '2026-12-01T09:00:00.000Z',
-    content: `Buying a pre-owned car or two-wheeler in India without checking its Registration Certificate (RC) history can expose you to unpaid bank loans, mismatched engine numbers, or expired fitness records. Before paying any token advance, run a quick online RC verification and cross-check every physical detail on the vehicle.
-
-## 1. Confirm Registration Status & Issuing RTO
-Check whether the RC status is ACTIVE and verify that the registered RTO matches the seller's documentation. Vehicles registered in another state may require a No Objection Certificate (NOC) and state road tax re-registration if moved permanently.
-
-## 2. Inspect Ownership Serial Number
-The ownership serial count shows whether the vehicle is first-owner, second-owner, or higher. Resale value and maintenance expectations change sharply between a 1st-owner car and a 3rd-owner vehicle, so confirm the serial count directly in the RC report rather than relying on verbal claims.
-
-## 3. Check Hypothecation (Financier) Status
-If the previous owner bought the vehicle on an auto loan, the financier name appears under hypothecation. Never complete full payment until the seller provides a valid Bank NOC (Form 35) or confirms hypothecation termination has already been updated on the RC record.
-
-## 4. Match Chassis and Engine Numbers Physically
-Compare the chassis number stamped on the vehicle's firewall or B-pillar and the engine number on the block against the unlocked RC report. Even a single digit mismatch is a serious red flag.
-
-## 5. Verify Insurance, PUC & Fitness Validity
-Confirm active third-party or comprehensive motor insurance, Pollution Under Control (PUC) status, and fitness validity—especially for vehicles older than 15 years (or 10 years for diesel vehicles in NCR). You can start with a free masked RC preview on VahanJankari and unlock the complete PDF summary whenever you need full compliance dates.`,
+    publishedAtIso: '2026-12-08T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
     faqs: [
       {
-        question: 'Can I check if a used car still has an active bank loan on its RC?',
+        question: 'Why should I check hypothecation before buying a used car?',
         answer:
-          'Yes. Checking the financier / hypothecation field in a complete RC verification report shows whether a bank or NBFC lien is currently recorded against the vehicle.',
+          'If a vehicle still has an active bank hypothecation endorsement on the RC, the lender holds a legal lien and the RTO will not transfer ownership without a loan closure NOC and Form 35.',
       },
       {
-        question: 'Why should I match the physical chassis number with the RC report?',
+        question: 'Can I preview vehicle RC details before unlocking the PDF report?',
         answer:
-          'Matching the physical chassis and engine numbers stamped on the vehicle against the RC record ensures the vehicle identity has not been altered or cloned.',
+          'Yes. VahanJankari provides a free masked preview showing manufacturer, model, fuel type, registration status, and RTO before you decide to unlock the full report.',
       },
     ],
+    content: `## Why Online RC Verification Matters Before Paying a Token
+Buying a pre-owned car or two-wheeler in India without checking its Registration Certificate (RC) can expose buyers to active bank loans, lapsed insurance, unendorsed CNG kits, or mismatched ownership claims. Running an independent online RC check takes under a minute and protects both individual buyers and used car dealers.
+
+## 5 Critical RC Details Every Buyer Should Inspect
+- Active Registration & RTO Jurisdiction: Verify the registration status is ACTIVE and confirm the registering RTO matches the seller's paperwork.
+- Hypothecation / Bank Financer Status: If a vehicle was financed, confirm whether hypothecation has been officially terminated via Form 35 and the bank NOC.
+- Registration Date & Fitness Validity: Check vehicle age and fitness expiry—especially for vehicles approaching 10 or 15 years in NCR or metro cities.
+- Fuel Type & Body Configuration: Ensure aftermarket CNG/LPG conversions are endorsed on the RC, otherwise motor insurance claims can be denied.
+- Insurance & PUCC Indicators: Check whether third-party or comprehensive coverage is active before driving the vehicle home.
+
+## Preview First, Then Unlock Your Structured PDF Summary
+VahanJankari shows a free masked preview first so you can confirm the make, model, fuel type, and RTO immediately. When you need a downloadable PDF summary for buyer records or dealership files, complete secure online checkout and download directly from your dashboard.`,
   },
   {
-    articleId: 'seed-bh-series-plate-guide',
-    slug: 'bharat-series-bh-number-plate-rules-eligibility-india',
-    title: 'Bharat Series (BH) Number Plate: Format, Eligibility & RC Check Guide',
+    articleId: 'POST-DL-DOWNLOAD-INDIA',
+    slug: 'how-to-download-driving-licence-online-india',
+    title: 'How to Download Driving Licence Online in India (Complete Guide)',
     description:
-      'Everything Indian motorists need to know about Bharat Series (BH) vehicle registration numbers, format breakdown (YY BH #### XX), eligibility, and RC verification.',
-    keywords:
-      'Bharat Series BH number plate, BH registration format India, BH RC verification, BH series eligibility',
-    category: 'RTO & Registration',
-    author: 'VahanJankari Editorial Desk',
-    featuredImage: '/src/assets/images/hero_indian_highway_mobility_1796488621945.jpg',
-    featuredImageAlt: 'Indian expressway vehicles carrying standard state and Bharat Series registration plates',
-    readingTimeMinutes: 4,
-    status: 'published',
-    publishedAtIso: '2026-11-22T09:00:00.000Z',
-    updatedAtIso: '2026-12-01T09:00:00.000Z',
-    content: `Introduced by the Ministry of Road Transport and Highways (MoRTH), the Bharat Series (BH) registration mark allows eligible vehicle owners to relocate across Indian states without applying for re-registration and a fresh state number plate.
-
-## Understanding the BH Registration Number Format
-A Bharat Series number follows the pattern YY BH #### XX (for example, 22BH4821AA):
-- YY: Last two digits of the year of first registration (e.g., 22 for 2022, 24 for 2024).
-- BH: Code denoting Bharat Series.
-- ####: Four-digit random numeric sequence from 0001 to 9999.
-- XX: One or two alphabetic letters (excluding I and O to avoid visual confusion).
-
-## Who Is Eligible for a BH Number Plate?
-Eligibility generally covers Defence personnel, Central and State Government employees, Public Sector Undertaking (PSU) staff, and private-sector employees whose organisations maintain offices in four or more Indian states or Union Territories (verified via Form 60).
-
-## Road Tax Structure for BH Vehicles
-Unlike conventional state registrations that collect 15 years of lump-sum road tax upfront, BH-series road tax is paid in two-year blocks (or multiples of two) electronically, making interstate relocation significantly simpler.
-
-## Verifying a BH Series Vehicle Online
-VahanJankari automatically validates both traditional state RTO numbers (such as DL3CAB1234 or BR24AE5008) and Bharat Series numbers (such as 22BH4821AA) during RC verification so you can inspect registration status, manufacturer, fuel type, insurance, and full RC PDF details seamlessly.`,
-    faqs: [
-      {
-        question: 'Does VahanJankari support Bharat Series (BH) RC verification?',
-        answer:
-          'Yes. Enter the BH registration number without spaces (for example 22BH4821AA) on the RC Download page to run a live lookup.',
-      },
-      {
-        question: 'Can a BH-series vehicle be sold to a buyer who is not eligible for BH?',
-        answer:
-          'If transferred to a buyer who does not meet BH eligibility criteria, the vehicle must be re-registered under the buyer state RTO with applicable state road tax.',
-      },
-    ],
-  },
-  {
-    articleId: 'seed-dl-validity-cov-guide',
-    slug: 'check-driving-licence-validity-cov-classes-india',
-    title: 'Understanding Indian Driving Licence Validity, COV Codes & Verification',
-    description:
-      'Learn what MCWG, LMV, TRANS, and other COV codes mean on an Indian Driving Licence, how transport vs non-transport validity works, and how to verify a DL online.',
-    keywords:
-      'Indian driving licence COV codes, MCWG LMV meaning, DL validity check India, transport driving licence validity',
+      'Learn how to check Indian Driving Licence details with your DL number and DOB, verify authorised vehicle classes, and download an informational DL PDF summary.',
     category: 'Driving Licence',
+    keywords:
+      'how to download driving licence online India, DL download online, ड्राइविंग लाइसेंस डाउनलोड ऑनलाइन, driving licence PDF summary',
+    featuredImage: '/images/vahanjankari-dl-verification.jpg',
+    featuredImageAlt: 'Downloading Driving Licence informational PDF summary online in India',
     author: 'VahanJankari Editorial Desk',
-    featuredImage: '/src/assets/images/card_driving_licence_desk_1796488623626.jpg',
-    featuredImageAlt: 'Indian Driving Licence verification desk and compliance review',
     readingTimeMinutes: 5,
     status: 'published',
-    publishedAtIso: '2026-11-26T09:00:00.000Z',
-    updatedAtIso: '2026-12-01T09:00:00.000Z',
-    content: `Whether you are onboarding a commercial driver, hiring a personal chauffeur, or checking your own renewal deadline, reading the Class of Vehicle (COV) and validity fields on an Indian Driving Licence (DL) is essential.
-
-## Common Indian Driving Licence COV Codes
-- MCWOG / FVG: Motorcycle Without Gear (scooters and gearless mopeds).
-- MCWG: Motorcycle With Gear (all two-wheelers including geared bikes).
-- LMV: Light Motor Vehicle (private passenger cars, SUVs, jeeps).
-- LMV-TR / TRANS: Transport / Commercial vehicle authorisation (cabs, light commercial goods carriers).
-- HMV / HGMV / HPMV: Heavy Motor / Goods / Passenger Vehicles.
-
-## Non-Transport vs Transport Validity Dates
-Private (Non-Transport) licences issued in India are typically valid for 20 years or until the holder turns 40, followed by scheduled renewal slabs. Commercial (Transport) endorsements carry shorter renewal cycles (commonly 5 years, or 3 years for hazardous goods) and require periodic medical fitness certification.
-
-## Why Both DL Number and Date of Birth Are Required
-To protect licence holder privacy and confirm identity accurately against central Sarathi records, Indian DL verification always requires both the exact Driving Licence number (without spaces or hyphens) and the Date of Birth printed on the card in DD/MM/YYYY format.`,
+    publishedAtIso: '2026-12-07T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
     faqs: [
       {
-        question: 'Why does DL verification fail even when the licence number is correct?',
+        question: 'Why is Date of Birth required for Driving Licence download and verification?',
         answer:
-          'The most common cause is a Date of Birth mismatch (such as swapped day and month) or extra spaces/hyphens. Always confirm the exact DD/MM/YYYY birth date printed on the physical licence.',
+          'Indian registry verification requires both the Driving Licence number and the licence holder Date of Birth together to match the correct record and protect personal privacy.',
       },
       {
-        question: 'Does LMV cover driving a commercial taxi?',
+        question: 'Where can I get an official government digital Driving Licence?',
         answer:
-          'Rules depend on vehicle gross weight and state transport guidelines; for commercial fleet onboarding, always verify whether a Transport (TR/TRANS) endorsement is active on the DL record.',
+          'VahanJankari provides informational DL PDF summaries for verification and reference. Official government digital licences are issued via DigiLocker and mParivahan.',
       },
     ],
+    content: `## What You Need for Online Driving Licence Lookup
+Unlike vehicle registration checks that only require a number plate, Driving Licence lookups in India require two inputs for privacy and accuracy:
+- Your complete Indian Driving Licence number without spaces or hyphens (for example MH0320140001234 or DL0420180012345).
+- The exact Date of Birth (DOB) recorded on the Driving Licence card.
+
+## How to Preview and Download an Informational DL Summary
+- Visit the Driving Licence Check page on VahanJankari.
+- Enter your Indian DL number and select your Date of Birth carefully.
+- Inspect the free masked preview displaying licence status, issuing RTO, authorised vehicle classes, and validity indicators.
+- Unlock and download the structured informational PDF summary after verified online payment whenever you need a verification copy for onboarding, rentals, or personal records.
+
+## Important Independent Portal Notice
+VahanJankari is a private third-party information service and is not affiliated with MoRTH, Parivahan, Sarathi, or any RTO. Informational PDF summaries assist with convenient verification and reference.`,
   },
   {
-    articleId: 'seed-insurance-puc-fitness-guide',
-    slug: 'how-to-check-vehicle-insurance-puc-fitness-status-online',
-    title: 'How to Check Vehicle Insurance, PUC & Fitness Validity Using Your RC Number',
+    articleId: 'POST-DL-VALIDITY-COV',
+    slug: 'check-driving-licence-validity-cov-classes-india',
+    title: 'How to Check Driving Licence Validity & Vehicle Classes Online in India',
     description:
-      'Avoid traffic e-challans in India by verifying motor insurance expiry, Pollution Under Control (PUC) validity, road tax, and fitness dates using your vehicle number.',
+      'Verify Indian Driving Licence active status, NT and TR expiry dates, issuing RTO, and authorised vehicle classes (MCWG, LMV, Transport) online with DL number and DOB.',
+    category: 'Driving Licence',
     keywords:
-      'check vehicle insurance by RC number, PUC validity check online, vehicle fitness expiry India, avoid traffic challan India',
-    category: 'Compliance & Safety',
+      'how to check driving licence validity India, driving licence check online, LMV MCWG TRANS DL classes, ड्राइविंग लाइसेंस चेक',
+    featuredImage: '/images/vahanjankari-dl-verification.jpg',
+    featuredImageAlt: 'Checking Indian Driving Licence validity and vehicle classes online',
     author: 'VahanJankari Editorial Desk',
-    featuredImage: '/src/assets/images/hero_indian_highway_mobility_1796488621945.jpg',
-    featuredImageAlt: 'Checking Indian vehicle insurance, PUC, and fitness validity online',
-    readingTimeMinutes: 4,
+    readingTimeMinutes: 5,
     status: 'published',
-    publishedAtIso: '2026-12-01T09:00:00.000Z',
-    updatedAtIso: '2026-12-04T09:00:00.000Z',
-    content: `Under the amended Motor Vehicles Act in India, driving with lapsed third-party motor insurance, an expired Pollution Under Control (PUC) certificate, or an expired fitness certificate can lead to steep penalties and rejected accident claims.
-
-## 1. Motor Insurance Validity
-At minimum, third-party liability insurance is mandatory for every motor vehicle on Indian roads. Checking your RC record helps you confirm the insurer name, policy number, and exact expiry date before a lapse occurs.
-
-## 2. PUC (Pollution Under Control) Certificate
-New BS-VI vehicles usually carry a 1-year PUC exemption from the date of registration, after which periodic emission testing is required every 6 to 12 months depending on the state and fuel norm.
-
-## 3. Fitness & Road Tax Validity
-Private vehicles receive an initial 15-year registration validity, after which fitness renewal (Green Tax / re-registration) is mandatory. Commercial vehicles require periodic fitness inspections every 1 to 2 years. Keeping a downloadable RC PDF report on hand makes renewal tracking straightforward.`,
+    publishedAtIso: '2026-12-06T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
     faqs: [
       {
-        question: 'Can I see my insurance and PUC status in the free RC preview?',
+        question: 'What is the difference between Non-Transport (NT) and Transport (TR) DL validity?',
         answer:
-          'Yes. The free masked RC preview on VahanJankari displays basic registration status, vehicle make/model, RTO, and high-level insurance/PUC status, while the unlocked PDF report includes policy number and full compliance validity dates where available from the registry.',
+          'Non-Transport validity covers private motorcycles and private passenger cars (MCWG, LMV), while Transport validity covers commercial taxis, goods carriers, and passenger buses with shorter renewal intervals.',
+      },
+      {
+        question: 'What does MCWG and LMV mean on an Indian Driving Licence?',
+        answer:
+          'MCWG stands for Motorcycle With Gear and LMV stands for Light Motor Vehicle (private cars, jeeps, and light utility vehicles).',
       },
     ],
+    content: `## Why Checking Driving Licence Validity Is Essential
+Driving with an expired or suspended licence can invalidate motor insurance claims and trigger penalties under the Motor Vehicles Act. Fleet operators, logistics businesses, families hiring a chauffeur, and individual drivers should verify DL validity periodically.
+
+## Non-Transport (NT) vs Transport (TR) Validity Dates
+Indian Driving Licences can carry two separate validity periods:
+- Non-Transport (NT) Validity: Applies to private motorcycles and private passenger cars (MCWG, MCWOG, LMV). Renewal milestones depend on the holder's age under Motor Vehicles Rules.
+- Transport (TR) Validity: Applies to commercial taxis, goods carriers, buses, and hazardous cargo vehicles, carrying shorter renewal cycles and periodic medical fitness checks.
+
+## Common Indian Driving Licence Class Codes (COV)
+- MCWOG: Motorcycle Without Gear (scooters and gearless two-wheelers)
+- MCWG: Motorcycle With Gear (standard geared motorcycles)
+- LMV: Light Motor Vehicle (private cars, jeeps, small vans)
+- TRANS / LMV-TR / HMV: Commercial transport and heavy goods or passenger vehicles
+
+## Verify Online Before Hiring or Renewing
+Use the VahanJankari Driving Licence Check tool with the DL number and Date of Birth to inspect active status, issuing RTO, and authorised vehicle classes in seconds.`,
+  },
+  {
+    articleId: 'POST-RTO-CODES-INDIA',
+    slug: 'how-to-find-rto-codes-in-india-state-wise',
+    title: 'How to Find RTO Codes in India (State-Wise Number Plate Directory Guide)',
+    description:
+      'Find any Indian state and district RTO code quickly. Understand MH, DL, KA, UP, HR, GJ, TN, WB, RJ, BR, and BH series prefixes and how RTO numbers work.',
+    category: 'RTO Codes',
+    keywords:
+      'how to find RTO codes in India, RTO code list India, state wise RTO codes, आरटीओ कोड लिस्ट भारत',
+    featuredImage: '/images/vahanjankari-hero-indian-highway.jpg',
+    featuredImageAlt: 'Indian highway representing state-wise RTO registration codes across India',
+    author: 'VahanJankari Editorial Desk',
+    readingTimeMinutes: 5,
+    status: 'published',
+    publishedAtIso: '2026-12-05T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
+    faqs: [
+      {
+        question: 'How do I identify which city registered a vehicle from its number plate?',
+        answer:
+          'Read the first two letters for the State or Union Territory (e.g., MH for Maharashtra, KA for Karnataka) and the next two digits for the district RTO office (e.g., MH12 for Pune, KA01 for Bengaluru Central).',
+      },
+      {
+        question: 'Does a Bharat Series (BH) plate belong to a specific RTO code?',
+        answer:
+          'No. BH-series plates start with the two-digit registration year followed by BH (such as 22BH4821AA) and are valid across India without state re-registration.',
+      },
+    ],
+    content: `## How Indian State & District RTO Codes Work
+Every standard Indian vehicle registration number begins with a two-letter state or union territory code followed by a two-digit district Regional Transport Office (RTO) or Regional Transport Authority (RTA) code. For example, in MH12DE1433, "MH" indicates Maharashtra and "12" identifies the Pune RTO.
+
+## Major Indian State RTO Prefixes at a Glance
+- Maharashtra (MH): MH-01 Mumbai South, MH-02 Mumbai West, MH-03 Mumbai East, MH-12 Pune, MH-14 Pimpri-Chinchwad, MH-31 Nagpur
+- Delhi (DL): DL-01 North, DL-02 New Delhi, DL-03 South, DL-04 West, DL-08 North West, DL-10 West Delhi
+- Karnataka (KA): KA-01 Bengaluru Central, KA-03 Bengaluru East, KA-05 Bengaluru South, KA-51 Electronics City
+- Uttar Pradesh (UP): UP-14 Ghaziabad, UP-16 Noida, UP-32 Lucknow, UP-70 Prayagraj, UP-80 Agra
+- Haryana (HR): HR-26 Gurugram, HR-51 Faridabad, HR-01 Ambala
+- Gujarat (GJ): GJ-01 Ahmedabad, GJ-05 Surat, GJ-06 Vadodara, GJ-03 Rajkot
+- Tamil Nadu (TN): TN-01 Chennai Central, TN-07 Chennai South, TN-38 Coimbatore North
+- Bihar (BR): BR-01 Patna, BR-02 Gaya, BR-06 Muzaffarpur, BR-24 Rohtas
+
+## Checking the Exact RTO for Any Vehicle
+Visit our searchable RTO Code List India page to filter by city or prefix, or run a free Vehicle Check lookup to confirm the exact registering authority linked to any registration number.`,
+  },
+  {
+    articleId: 'POST-REG-NUMBER-BH',
+    slug: 'bharat-series-bh-number-plate-rules-eligibility-india',
+    title: 'How to Understand Indian Vehicle Registration Numbers & BH Series Plates',
+    description:
+      'Decode all four parts of an Indian vehicle registration number, Bharat Series (BH) plate format, and colour-coded number plates for private, commercial, and EV vehicles.',
+    category: 'Vehicle Registration',
+    keywords:
+      'how to understand vehicle registration numbers India, BH series number plate rules, Indian number plate format, वाहन रजिस्ट्रेशन नंबर का मतलब',
+    featuredImage: '/images/vahanjankari-hero-indian-highway.jpg',
+    featuredImageAlt: 'Understanding Indian vehicle registration number format and BH series plates',
+    author: 'VahanJankari Editorial Desk',
+    readingTimeMinutes: 5,
+    status: 'published',
+    publishedAtIso: '2026-12-04T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
+    faqs: [
+      {
+        question: 'Who is eligible for a Bharat Series (BH) registration plate in India?',
+        answer:
+          'Defence personnel, Central and State Government employees, PSU staff, and private-sector employees whose companies have offices in four or more Indian states or union territories are eligible.',
+      },
+      {
+        question: 'What does a green number plate mean in India?',
+        answer:
+          'Green number plates identify battery electric vehicles (EVs)—white lettering for private EVs and yellow lettering for commercial EVs.',
+      },
+    ],
+    content: `## The 4 Parts of a Standard Indian Registration Number
+Take a typical plate such as DL3CAB1234:
+- State / UT Code (DL): Two letters identifying the state or union territory.
+- District RTO Code (03 or 3): Two digits pointing to the specific Regional Transport Office.
+- Series Letters (CAB): One to three alphabetic characters assigned sequentially by the RTO.
+- Unique 4-Digit Number (1234): A unique number from 0001 to 9999 within that series.
+
+## Bharat Series (BH) Registration Format
+Introduced for transferable government employees and eligible multi-state corporate staff, a BH plate follows YY BH #### XX (for example 22BH4821AA):
+- First 2 digits (22): Year of first registration.
+- BH: Bharat Series national identifier.
+- 4 digits (4821): Randomised unique number.
+- Last 2 letters (AA): Alphabetic series letters.
+
+## What Indian Number Plate Colours Mean
+- White background with black letters: Private non-commercial vehicle.
+- Yellow background with black letters: Commercial passenger or goods transport vehicle.
+- Green background with white letters: Private electric vehicle (EV).
+- Green background with yellow letters: Commercial electric vehicle.
+- Black background with yellow letters: Self-drive rental vehicle.
+
+## Verify Any Plate Online
+You can check vehicle details by registration number for both standard state plates and BH-series vehicles directly on VahanJankari.`,
+  },
+  {
+    articleId: 'POST-RC-VS-DL',
+    slug: 'difference-between-rc-and-driving-licence-india',
+    title: 'Difference Between RC and Driving Licence in India (Complete Comparison)',
+    description:
+      'Understand the exact difference between a Vehicle Registration Certificate (RC) and Driving Licence (DL) in India, validity rules, required inputs, and online checks.',
+    category: 'RTO Guides',
+    keywords:
+      'difference between RC and driving licence India, RC vs DL meaning India, RC और ड्राइविंग लाइसेंस में अंतर, vehicle documents India',
+    featuredImage: '/images/vahanjankari-dl-verification.jpg',
+    featuredImageAlt: 'Comparison of Indian Registration Certificate RC and Driving Licence DL documents',
+    author: 'VahanJankari Editorial Desk',
+    readingTimeMinutes: 4,
+    status: 'published',
+    publishedAtIso: '2026-12-03T09:00:00.000Z',
+    updatedAtIso: '2026-12-14T09:00:00.000Z',
+    faqs: [
+      {
+        question: 'Can a Registration Certificate (RC) be transferred to another person?',
+        answer:
+          'Yes. When a vehicle is sold, the RC is transferred to the buyer at the RTO using Form 29 and Form 30. A Driving Licence, however, belongs to an individual and can never be transferred.',
+      },
+      {
+        question: 'Do I need Date of Birth to check a vehicle RC?',
+        answer:
+          'No. Checking a vehicle RC requires only the vehicle registration number, whereas checking a Driving Licence requires both the DL number and Date of Birth.',
+      },
+    ],
+    content: `## RC vs Driving Licence: The Core Difference
+While both documents are issued by Regional Transport Offices (RTOs) under India's Motor Vehicles Act, they certify two completely different things:
+- Registration Certificate (RC) belongs to the vehicle. It proves that a specific car, bike, or commercial vehicle is legally registered and records its specifications, fuel type, RTO office, hypothecation, and fitness validity.
+- Driving Licence (DL) belongs to the person. It certifies that an individual is legally qualified and authorised to drive specific vehicle classes (such as MCWG, LMV, or Transport) on Indian public roads.
+
+## Key Differences at a Glance
+- Linked Entity: RC is tied to one vehicle registration number; DL is tied to one individual driver.
+- Transferability: An RC can be transferred to a new buyer when a vehicle is sold; a Driving Licence is strictly non-transferable.
+- Required Inputs for Online Verification: RC verification requires only the vehicle registration number; DL verification requires both the Driving Licence number and the holder's Date of Birth.
+- Validity Rules: Private RCs are generally valid for 15 years initially (subject to regional rules), while Non-Transport DLs are renewed based on age milestones and Transport DLs require more frequent renewals.
+
+## When Should You Verify Both?
+When hiring a driver or inspecting a pre-owned fleet vehicle, verifying both the vehicle's RC status and the driver's DL validity ensures complete compliance. Use VahanJankari's Vehicle Check and Driving Licence Check tools to preview both records online.`,
   },
 ];
 
 export function normalizeSeoPath(rawPath: string): string {
   const clean = (rawPath || '/').split('?')[0].split('#')[0].trim();
   if (!clean || clean === '/') return '/';
-  const withSlash = clean.startsWith('/') ? clean : `/${clean}`;
-  return withSlash.replace(/\/+$/, '');
+  return clean.startsWith('/') ? clean.replace(/\/+$/, '') : `/${clean.replace(/\/+$/, '')}`;
 }
 
-export function isPrivateRoute(pathname: string, search = ''): boolean {
-  const cleanPath = normalizeSeoPath(pathname).toLowerCase();
-  if (PRIVATE_NOINDEX_PREFIXES.some((prefix) => cleanPath === prefix || cleanPath.startsWith(`${prefix}/`))) {
-    return true;
+export function isPrivateRoute(pathname: string): boolean {
+  const normalized = normalizeSeoPath(pathname);
+  return PRIVATE_NOINDEX_PREFIXES.some(
+    (prefix) => normalized === prefix || normalized.startsWith(`${prefix}/`),
+  );
+}
+
+export function getCanonicalOrigin(siteUrlOverride?: string): string {
+  const candidate = (siteUrlOverride || '').trim().replace(/\/+$/, '');
+  if (candidate && /^https?:\/\//i.test(candidate)) {
+    return candidate;
   }
-  // Never index parameterised citizen lookup URLs (e.g. /vehicle-check?reg=BR24AE5008)
-  if (
-    (cleanPath === '/vehicle-check' || cleanPath === '/driving-licence') &&
-    search.trim().length > 1
-  ) {
-    return true;
-  }
-  return false;
+  return PRIMARY_CANONICAL_ORIGIN;
 }
 
-export function getDefaultSeoForPath(pathname: string): SeoPageConfig {
-  const clean = normalizeSeoPath(pathname);
-  const direct = DEFAULT_SEO_PAGES.find((p) => p.path === clean);
-  if (direct) return direct;
-
-  if (clean.startsWith('/payment/')) {
-    return DEFAULT_SEO_PAGES.find((p) => p.pageKey === 'payment') || DEFAULT_SEO_PAGES[0];
-  }
-
-  if (clean.startsWith('/blog/')) {
-    const slug = clean.slice('/blog/'.length);
-    const seedPost = DEFAULT_BLOG_ARTICLES.find((a) => a.slug === slug);
-    if (seedPost) {
-      return {
-        pageKey: `blog-${seedPost.slug}`,
-        path: clean,
-        title: `${seedPost.title} | VahanJankari`,
-        description: seedPost.description,
-        keywords: seedPost.keywords,
-        canonicalPath: clean,
-        ogImage: seedPost.featuredImage || DEFAULT_OG_IMAGE,
-        indexable: seedPost.status === 'published',
-        priority: '0.8',
-        changefreq: 'monthly',
-        pageType: 'article',
-      };
-    }
-  }
-
-  return DEFAULT_SEO_PAGES[0];
+export function resolveAbsoluteUrl(origin: string, assetPath: string): string {
+  if (!assetPath) return `${origin.replace(/\/+$/, '')}${DEFAULT_OG_IMAGE}`;
+  if (/^https?:\/\//i.test(assetPath)) return assetPath;
+  const normalizedOrigin = origin.replace(/\/+$/, '');
+  const normalizedAsset = assetPath.startsWith('/') ? assetPath : `/${assetPath}`;
+  return `${normalizedOrigin}${normalizedAsset}`;
 }
 
-export function resolveAbsoluteUrl(origin: string, pathOrUrl: string): string {
-  const cleanOrigin = origin.replace(/\/+$/, '');
-  const trimmed = (pathOrUrl || '').trim();
-  if (!trimmed) return cleanOrigin;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
-  return `${cleanOrigin}${trimmed.startsWith('/') ? trimmed : `/${trimmed}`}`;
+export function getDefaultSeoPageByKey(pageKey: string): SeoPageConfig | undefined {
+  return DEFAULT_SEO_PAGES.find((p) => p.pageKey === pageKey);
 }
 
-export function safeJsonLdStringify(data: unknown): string {
-  return JSON.stringify(data)
-    .replace(/</g, '\\u003c')
-    .replace(/>/g, '\\u003e')
-    .replace(/&/g, '\\u0026')
-    .replace(/\u2028/g, '\\u2028')
-    .replace(/\u2029/g, '\\u2029');
+export function getDefaultSeoPageByPath(pathname: string): SeoPageConfig | undefined {
+  const normalized = normalizeSeoPath(pathname);
+  return DEFAULT_SEO_PAGES.find((p) => normalizeSeoPath(p.path) === normalized);
 }
 
-export function buildOrganizationSchema(origin: string) {
-  const base = origin.replace(/\/+$/, '');
+export function buildOrganizationSchema(
+  origin: string,
+  siteName = 'VahanJankari',
+): Record<string, unknown> {
+  const siteUrl = getCanonicalOrigin(origin);
   return {
     '@context': 'https://schema.org',
     '@type': 'Organization',
-    name: 'VahanJankari',
-    url: base,
-    logo: resolveAbsoluteUrl(base, DEFAULT_OG_IMAGE),
+    '@id': `${siteUrl}/#organization`,
+    name: `${siteName} Information Services`,
+    alternateName: siteName,
+    url: `${siteUrl}/`,
+    logo: {
+      '@type': 'ImageObject',
+      url: resolveAbsoluteUrl(siteUrl, DEFAULT_LOGO_IMAGE),
+      width: 512,
+      height: 512,
+    },
     email: 'support.vahanjankari@gmail.com',
-    telephone: '+91-9110179556',
-    areaServed: 'IN',
+    telephone: '+91 91101 79556',
+    areaServed: {
+      '@type': 'Country',
+      name: 'India',
+    },
     contactPoint: [
       {
         '@type': 'ContactPoint',
-        telephone: '+91-9110179556',
-        email: 'support.vahanjankari@gmail.com',
         contactType: 'customer support',
+        telephone: '+91 91101 79556',
+        email: 'support.vahanjankari@gmail.com',
         areaServed: 'IN',
         availableLanguage: ['English', 'Hindi'],
       },
@@ -583,22 +790,66 @@ export function buildOrganizationSchema(origin: string) {
   };
 }
 
-export function buildWebApplicationSchema(origin: string) {
-  const base = origin.replace(/\/+$/, '');
+export function buildWebSiteSchema(
+  origin: string,
+  siteName = 'VahanJankari',
+): Record<string, unknown> {
+  const siteUrl = getCanonicalOrigin(origin);
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    '@id': `${siteUrl}/#website`,
+    url: `${siteUrl}/`,
+    name: siteName,
+    description:
+      'Check Indian vehicle RC details, registration status, RTO codes, and driving licence validity online with free masked previews and downloadable PDF summaries.',
+    inLanguage: ['en-IN', 'hi-IN'],
+    publisher: {
+      '@id': `${siteUrl}/#organization`,
+    },
+  };
+}
+
+export function buildWebApplicationSchema(
+  origin: string,
+  siteName = 'VahanJankari',
+): Record<string, unknown> {
+  const siteUrl = getCanonicalOrigin(origin);
   return {
     '@context': 'https://schema.org',
     '@type': 'WebApplication',
-    name: 'VahanJankari — RC & Driving Licence Verification Portal',
-    url: base,
+    name: `${siteName} RC & Driving Licence Verification Portal`,
+    url: `${siteUrl}/`,
     applicationCategory: 'UtilitiesApplication',
-    operatingSystem: 'All',
+    operatingSystem: 'Web',
     inLanguage: ['en-IN', 'hi-IN'],
-    description:
-      'Independent Indian Vehicle Registration (RC) and Driving Licence (DL) verification portal with free masked previews and downloadable PDF reports.',
+    areaServed: 'IN',
     offers: {
       '@type': 'Offer',
-      price: '40',
+      price: '0',
       priceCurrency: 'INR',
+      description: 'Free masked RC and Driving Licence preview lookup',
+    },
+  };
+}
+
+export function buildWebPageSchema(
+  origin: string,
+  page: { path: string; title: string; description: string },
+): Record<string, unknown> {
+  const siteUrl = getCanonicalOrigin(origin);
+  const normalizedPath = normalizeSeoPath(page.path);
+  const fullUrl = normalizedPath === '/' ? `${siteUrl}/` : `${siteUrl}${normalizedPath}`;
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'WebPage',
+    '@id': `${fullUrl}#webpage`,
+    url: fullUrl,
+    name: page.title,
+    description: page.description,
+    inLanguage: 'en-IN',
+    isPartOf: {
+      '@id': `${siteUrl}/#website`,
     },
   };
 }
@@ -606,20 +857,26 @@ export function buildWebApplicationSchema(origin: string) {
 export function buildBreadcrumbSchema(
   origin: string,
   items: Array<{ name: string; path: string }>,
-) {
+): Record<string, unknown> {
+  const siteUrl = getCanonicalOrigin(origin);
   return {
     '@context': 'https://schema.org',
     '@type': 'BreadcrumbList',
-    itemListElement: items.map((item, idx) => ({
-      '@type': 'ListItem',
-      position: idx + 1,
-      name: item.name,
-      item: resolveAbsoluteUrl(origin, item.path),
-    })),
+    itemListElement: items.map((item, idx) => {
+      const norm = normalizeSeoPath(item.path);
+      return {
+        '@type': 'ListItem',
+        position: idx + 1,
+        name: item.name,
+        item: norm === '/' ? `${siteUrl}/` : `${siteUrl}${norm}`,
+      };
+    }),
   };
 }
 
-export function buildFaqSchema(faqs: Array<{ question: string; answer: string }>) {
+export function buildFaqSchema(
+  faqs: Array<{ question: string; answer: string }>,
+): Record<string, unknown> {
   return {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
@@ -634,32 +891,46 @@ export function buildFaqSchema(faqs: Array<{ question: string; answer: string }>
   };
 }
 
-export function buildArticleSchema(origin: string, article: BlogArticleRecord) {
-  const articleUrl = resolveAbsoluteUrl(origin, `/blog/${article.slug}`);
+export function buildArticleSchema(
+  origin: string,
+  article: BlogArticleRecord,
+  siteName = 'VahanJankari',
+): Record<string, unknown> {
+  const siteUrl = getCanonicalOrigin(origin);
+  const articleUrl = `${siteUrl}/blog/${article.slug}`;
+  const imageUrl = resolveAbsoluteUrl(siteUrl, article.featuredImage || DEFAULT_OG_IMAGE);
+  const logoUrl = resolveAbsoluteUrl(siteUrl, DEFAULT_LOGO_IMAGE);
+
   return {
     '@context': 'https://schema.org',
-    '@type': 'Article',
-    headline: article.title,
-    description: article.description,
-    image: resolveAbsoluteUrl(origin, article.featuredImage || DEFAULT_OG_IMAGE),
-    author: {
-      '@type': 'Organization',
-      name: article.author || 'VahanJankari Editorial Desk',
-    },
-    publisher: {
-      '@type': 'Organization',
-      name: 'VahanJankari',
-      logo: {
-        '@type': 'ImageObject',
-        url: resolveAbsoluteUrl(origin, DEFAULT_OG_IMAGE),
-      },
-    },
-    datePublished: article.publishedAtIso,
-    dateModified: article.updatedAtIso || article.publishedAtIso,
+    '@type': 'BlogPosting',
     mainEntityOfPage: {
       '@type': 'WebPage',
       '@id': articleUrl,
     },
+    headline: article.title,
+    description: article.description,
+    image: [imageUrl],
     inLanguage: 'en-IN',
+    author: {
+      '@type': 'Organization',
+      name: article.author || `${siteName} Editorial Desk`,
+      url: `${siteUrl}/`,
+    },
+    publisher: {
+      '@type': 'Organization',
+      name: siteName,
+      url: `${siteUrl}/`,
+      logo: {
+        '@type': 'ImageObject',
+        url: logoUrl,
+        width: 512,
+        height: 512,
+      },
+    },
+    datePublished: article.publishedAtIso,
+    dateModified: article.updatedAtIso || article.publishedAtIso,
+    keywords: article.keywords,
+    articleSection: article.category,
   };
 }

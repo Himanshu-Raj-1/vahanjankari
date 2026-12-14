@@ -119,7 +119,7 @@ export function AdminSeoManager() {
 
   const previewOrigin = (
     globalForm.siteUrlOverride ||
-    (typeof window !== 'undefined' ? window.location.origin : 'https://vahanjankari.in')
+    'https://vahanjankari.com'
   ).replace(/\/+$/, '');
 
   const handleSavePageSeo = async (e: React.FormEvent) => {
@@ -518,7 +518,7 @@ export function AdminSeoManager() {
                     type="text"
                     value={pageForm.ogImage}
                     onChange={(e) => setPageForm((p) => ({ ...p, ogImage: e.target.value }))}
-                    placeholder="/src/assets/images/..."
+                    placeholder="/images/vahanjankari-og-cover.jpg"
                     className="w-full px-3.5 py-2 text-xs font-mono bg-white dark:bg-slate-800 text-navy-950 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg outline-none"
                   />
                 </div>
@@ -921,7 +921,7 @@ export function AdminSeoManager() {
                   type="url"
                   value={globalForm.siteUrlOverride}
                   onChange={(e) => setGlobalForm((p) => ({ ...p, siteUrlOverride: e.target.value }))}
-                  placeholder="https://vahanjankari.in"
+                  placeholder="https://vahanjankari.com"
                   className="w-full px-3 py-2 text-xs font-mono bg-white dark:bg-slate-800 text-navy-950 dark:text-white border border-slate-300 dark:border-slate-700 rounded-lg outline-none"
                 />
               </div>

@@ -8,6 +8,7 @@ import { getCashfreePublicConfig } from './integrations/cashfree.js';
 import { applySecurityMiddleware, generalApiLimiter } from './middleware/security.js';
 import {
   getPortalSettingsRepo,
+  getSeoGlobalRepo,
   getSeoPagesRepo,
   listBlogPostsRepo,
 } from './repositories/portalRepository.js';
@@ -16,6 +17,13 @@ import { paymentRouter } from './routes/paymentRoutes.js';
 import { portalRouter } from './routes/portalRoutes.js';
 import { verificationRouter } from './routes/verificationRoutes.js';
 import { asyncHandler, globalErrorHandler } from './utils/errors.js';
+import { injectSeoIntoHtml } from './utils/seoRenderer.js';
+import {
+  DEFAULT_SEO_GLOBAL_SETTINGS,
+  getCanonicalOrigin,
+  isPrivateRoute,
+  normalizeSeoPath,
+} from '../../shared/seoConfig.js';
 
 export interface CreateAppOptions {
   /** Path to the built Vite frontend directory (`dist/`) for same-origin production serving */
@@ -93,49 +101,92 @@ export function createApp(options: CreateAppOptions = {}): Express {
     res.send(renderSwaggerUiHtml());
   });
 
-  // SEO robots.txt & dynamic sitemap.xml (RC & DL + Blog + Partner only — NO FASTag/eChallan)
-  app.get('/robots.txt', (_req, res) => {
-    const cfg = getEnvConfig();
-    const lines = [
-      'User-agent: *',
-      'Allow: /',
-      'Disallow: /admin',
-      'Disallow: /dashboard',
-      'Disallow: /payment-order',
-      'Disallow: /partner/dashboard',
-      'Disallow: /partner/status',
-      'Disallow: /api/',
-      `Sitemap: ${cfg.frontendUrl}/sitemap.xml`,
-    ];
-    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
-    res.send(lines.join('\n'));
-  });
+  // SEO robots.txt (canonical https://vahanjankari.com + strict private/account/payment disallow)
+  app.get(
+    '/robots.txt',
+    asyncHandler(async (_req, res) => {
+      const seoSettings = await getSeoGlobalRepo().catch(() => DEFAULT_SEO_GLOBAL_SETTINGS);
+      const canonicalOrigin = getCanonicalOrigin(seoSettings.siteUrlOverride);
+      const lines = [
+        'User-agent: *',
+        'Allow: /',
+        'Disallow: /admin',
+        'Disallow: /dashboard',
+        'Disallow: /payment',
+        'Disallow: /payment-order',
+        'Disallow: /auth/',
+        'Disallow: /login',
+        'Disallow: /partner/dashboard',
+        'Disallow: /partner/status',
+        'Disallow: /partner/rc',
+        'Disallow: /partner/dl',
+        'Disallow: /partner/downloads',
+        'Disallow: /partner/payments',
+        'Disallow: /partner/profile',
+        'Disallow: /partner/notifications',
+        'Disallow: /partner/support',
+        'Disallow: /partner/login',
+        'Disallow: /partner/register',
+        'Disallow: /api/',
+        '',
+        `Sitemap: ${canonicalOrigin}/sitemap.xml`,
+      ];
+      res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=3600');
+      res.send(lines.join('\n'));
+    }),
+  );
 
+  // Dynamic canonical sitemap.xml (all public indexable pages + published blogs, zero duplicates/private URLs)
   app.get(
     '/sitemap.xml',
     asyncHandler(async (_req, res) => {
-      const cfg = getEnvConfig();
-      const [pagesMap, blogs] = await Promise.all([getSeoPagesRepo(), listBlogPostsRepo(true)]);
-      const indexablePages = Object.values(pagesMap).filter(
-        (p) =>
-          p.indexable &&
-          !p.path.includes('fastag') &&
-          !p.path.includes('echallan') &&
-          !p.path.includes('challan'),
-      );
+      const [seoSettings, pagesMap, blogs] = await Promise.all([
+        getSeoGlobalRepo().catch(() => DEFAULT_SEO_GLOBAL_SETTINGS),
+        getSeoPagesRepo(),
+        listBlogPostsRepo(true),
+      ]);
+      const canonicalOrigin = getCanonicalOrigin(seoSettings.siteUrlOverride);
+      const todayIso = new Date().toISOString().slice(0, 10);
 
-      const urlEntries = [
-        ...indexablePages.map(
-          (p) =>
-            `  <url><loc>${cfg.frontendUrl}${p.path === '/' ? '' : p.path}</loc><changefreq>${p.changefreq}</changefreq><priority>${p.priority}</priority></url>`,
-        ),
-        ...blogs.map(
-          (b) =>
-            `  <url><loc>${cfg.frontendUrl}/blog/${b.slug}</loc><changefreq>monthly</changefreq><priority>0.7</priority></url>`,
-        ),
-      ];
+      const seenLocs = new Set<string>();
+      const urlEntries: string[] = [];
+
+      const pushUrl = (loc: string, lastmod: string, changefreq: string, priority: string) => {
+        if (seenLocs.has(loc)) return;
+        seenLocs.add(loc);
+        urlEntries.push(
+          `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${priority}</priority>\n  </url>`,
+        );
+      };
+
+      const indexablePages = Object.values(pagesMap).filter((p) => {
+        const norm = normalizeSeoPath(p.path);
+        return (
+          p.indexable &&
+          !isPrivateRoute(norm) &&
+          !norm.includes('fastag') &&
+          !norm.includes('echallan') &&
+          !norm.includes('challan')
+        );
+      });
+
+      for (const p of indexablePages) {
+        const norm = normalizeSeoPath(p.canonicalPath || p.path);
+        const loc = norm === '/' ? `${canonicalOrigin}/` : `${canonicalOrigin}${norm}`;
+        const lastmod = p.updatedAt ? String(p.updatedAt).slice(0, 10) : todayIso;
+        pushUrl(loc, lastmod, p.changefreq || 'weekly', p.priority || '0.7');
+      }
+
+      for (const b of blogs) {
+        if (b.status !== 'published' || !b.slug) continue;
+        const loc = `${canonicalOrigin}/blog/${encodeURIComponent(b.slug)}`;
+        const lastmod = (b.updatedAtIso || b.publishedAtIso || todayIso).slice(0, 10);
+        pushUrl(loc, lastmod, 'monthly', '0.72');
+      }
 
       res.setHeader('Content-Type', 'application/xml; charset=utf-8');
+      res.setHeader('Cache-Control', 'public, max-age=1800');
       res.send(
         `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urlEntries.join('\n')}\n</urlset>`,
       );
@@ -156,11 +207,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
     });
   });
 
-  // Same-origin production frontend serving (built Vite `dist/` + SPA fallback)
+  // Same-origin production frontend serving (built Vite `dist/` + SSR SEO head injection)
   if (options.staticDir) {
     const distDir = path.resolve(options.staticDir);
-    const indexHtml = path.join(distDir, 'index.html');
+    const indexHtmlPath = path.join(distDir, 'index.html');
     if (fs.existsSync(distDir)) {
+      const cachedIndexHtml = fs.existsSync(indexHtmlPath)
+        ? fs.readFileSync(indexHtmlPath, 'utf8')
+        : '';
+
       app.use(
         '/assets',
         express.static(path.join(distDir, 'assets'), {
@@ -169,22 +224,41 @@ export function createApp(options: CreateAppOptions = {}): Express {
         }),
       );
       app.use(
-        express.static(distDir, {
-          index: false,
-          maxAge: '1h',
+        '/images',
+        express.static(path.join(distDir, 'images'), {
+          maxAge: '7d',
         }),
       );
-      app.get('*', (req, res, next) => {
-        if (req.path === '/api' || req.path.startsWith('/api/')) {
-          return next();
-        }
-        if (fs.existsSync(indexHtml)) {
-          res.setHeader('Cache-Control', 'no-cache');
-          res.sendFile(indexHtml);
-          return;
-        }
-        res.status(404).send('Frontend build not found. Run npm run build.');
-      });
+      app.use(
+        express.static(distDir, {
+          index: false,
+          maxAge: '1d',
+          setHeaders: (res, filePath) => {
+            if (filePath.endsWith('.webmanifest')) {
+              res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+            }
+          },
+        }),
+      );
+      app.get(
+        '*',
+        asyncHandler(async (req, res, next) => {
+          if (req.path === '/api' || req.path.startsWith('/api/')) {
+            return next();
+          }
+          const template =
+            cachedIndexHtml ||
+            (fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : '');
+          if (template) {
+            const rendered = await injectSeoIntoHtml(template, req.path);
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Cache-Control', 'no-cache');
+            res.send(rendered);
+            return;
+          }
+          res.status(404).send('Frontend build not found. Run npm run build.');
+        }),
+      );
     }
   }
 
