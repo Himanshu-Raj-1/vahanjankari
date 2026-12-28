@@ -746,9 +746,20 @@ When hiring a driver or inspecting a pre-owned fleet vehicle, verifying both the
 ];
 
 export function normalizeSeoPath(rawPath: string): string {
-  const clean = (rawPath || '/').split('?')[0].split('#')[0].trim();
+  let clean = (rawPath || '/').split('?')[0].split('#')[0].trim();
+  for (let i = 0; i < 3; i++) {
+    const unprefixed = clean.replace(/^\/+(?=https?:\/\/)/i, '');
+    if (!/^https?:\/\//i.test(unprefixed)) break;
+    try {
+      const parsed = new URL(unprefixed);
+      clean = parsed.pathname || '/';
+    } catch {
+      return '/';
+    }
+  }
   if (!clean || clean === '/') return '/';
-  return clean.startsWith('/') ? clean.replace(/\/+$/, '') : `/${clean.replace(/\/+$/, '')}`;
+  const normalized = clean.startsWith('/') ? clean.replace(/\/+$/, '') : `/${clean.replace(/\/+$/, '')}`;
+  return normalized || '/';
 }
 
 export function isPrivateRoute(pathname: string): boolean {

@@ -829,6 +829,7 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     expect(baselineLocs[0]).toBe('https://vahanjankari.com/');
 
     const malformedCases = [
+      { path: '/', canonicalPath: '/https://vahanjankari.com/' },
       { path: '/', canonicalPath: 'https://vahanjankari.com' },
       { path: '/', canonicalPath: 'https://vahanjankari.com/' },
       { path: '/', canonicalPath: '/https://vahanjankari.com' },
@@ -836,26 +837,45 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
       { path: 'https://vahanjankari.com/https://vahanjankari.com', canonicalPath: 'https://vahanjankari.com/https://vahanjankari.com' },
     ];
 
-    for (const tc of malformedCases) {
-      const basePages = Object.fromEntries(DEFAULT_SEO_PAGES.map((p) => [p.pageKey, { ...p }]));
-      basePages.home = { ...basePages.home, path: tc.path, canonicalPath: tc.canonicalPath };
-      const spy = vi.spyOn(portalRepo, 'getSeoPagesRepo').mockResolvedValueOnce(basePages);
-      try {
-        const res = await request(app).get('/sitemap.xml');
-        expect(res.status).toBe(200);
-        expect(res.text).not.toContain('https://vahanjankari.com/https://vahanjankari.com');
-        const locs = Array.from(res.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
-        expect(locs.length).toBe(28);
-        expect(new Set(locs).size).toBe(28);
-        expect(locs).toEqual(baselineLocs);
-        // Preserve homepage changefreq and priority
-        const firstUrlBlock = res.text.match(/<url>[\s\S]*?<\/url>/)?.[0] || '';
-        expect(firstUrlBlock).toContain('<loc>https://vahanjankari.com/</loc>');
-        expect(firstUrlBlock).toContain('<changefreq>daily</changefreq>');
-        expect(firstUrlBlock).toContain('<priority>1.0</priority>');
-      } finally {
-        spy.mockRestore();
+    const os = await import('os');
+    const fs = await import('fs');
+    const path = await import('path');
+    const rootIndexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vj-home-canon-'));
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'index.html'), rootIndexHtml, 'utf8');
+      const prodApp = createApp({ staticDir: tmpDir });
+
+      for (const tc of malformedCases) {
+        const basePages = Object.fromEntries(DEFAULT_SEO_PAGES.map((p) => [p.pageKey, { ...p }]));
+        basePages.home = { ...basePages.home, path: tc.path, canonicalPath: tc.canonicalPath };
+        const spy = vi.spyOn(portalRepo, 'getSeoPagesRepo').mockResolvedValue(basePages);
+        try {
+          const res = await request(prodApp).get('/sitemap.xml');
+          expect(res.status).toBe(200);
+          expect(res.text).not.toContain('https://vahanjankari.com/https://vahanjankari.com');
+          const locs = Array.from(res.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
+          expect(locs.length).toBe(28);
+          expect(new Set(locs).size).toBe(28);
+          expect(locs).toEqual(baselineLocs);
+          // Preserve homepage changefreq and priority
+          const firstUrlBlock = res.text.match(/<url>[\s\S]*?<\/url>/)?.[0] || '';
+          expect(firstUrlBlock).toContain('<loc>https://vahanjankari.com/</loc>');
+          expect(firstUrlBlock).toContain('<changefreq>daily</changefreq>');
+          expect(firstUrlBlock).toContain('<priority>1.0</priority>');
+
+          // Verify SSR homepage HTML canonical & og:url also stay clean
+          const homeRes = await request(prodApp).get('/');
+          expect(homeRes.status).toBe(200);
+          expect(homeRes.text).toContain('<link rel="canonical" href="https://vahanjankari.com/" />');
+          expect(homeRes.text).toContain('<meta property="og:url" content="https://vahanjankari.com/" />');
+          expect(homeRes.text).not.toContain('https://vahanjankari.com/https://vahanjankari.com');
+        } finally {
+          spy.mockRestore();
+        }
       }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
 });
