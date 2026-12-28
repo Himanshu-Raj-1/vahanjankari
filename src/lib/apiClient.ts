@@ -155,14 +155,23 @@ export async function parseResponse<T>(res: Response): Promise<T> {
       charged?: boolean | null;
       isNonJson?: boolean;
       cashfreeError?: CashfreeErrorDiagnosticsDto;
+      quota?: CheckQuotaDto;
     };
     err.status = res.status;
-    err.code = data && typeof data.error === 'string' ? data.error : undefined;
+    err.code =
+      data && typeof data.code === 'string'
+        ? data.code
+        : data && typeof data.error === 'string'
+          ? data.error
+          : undefined;
     err.providerStatus = data?.providerStatus as ProviderStatus | undefined;
     err.charged = (data?.charged as boolean | null | undefined) ?? undefined;
     err.isNonJson = data === null;
     if (data?.cashfreeError && typeof data.cashfreeError === 'object') {
       err.cashfreeError = data.cashfreeError as CashfreeErrorDiagnosticsDto;
+    }
+    if (data?.quota && typeof data.quota === 'object') {
+      err.quota = data.quota as CheckQuotaDto;
     }
     throw err;
   }
@@ -231,6 +240,7 @@ export async function verifySessionWithServer(timeoutMs = 6000): Promise<{
   try {
     const res = await fetch(apiUrl('/api/auth/verify'), {
       method: 'POST',
+      credentials: 'same-origin',
       headers,
       signal: controller.signal,
     });
@@ -238,6 +248,30 @@ export async function verifySessionWithServer(timeoutMs = 6000): Promise<{
   } finally {
     clearTimeout(timer);
   }
+}
+
+export interface CheckQuotaDto {
+  actorType: 'guest' | 'user';
+  guestUsed: number;
+  guestLimit: number;
+  guestRemaining: number;
+  userUsed: number;
+  userLimit: number;
+  userRemaining: number;
+  requiresLogin: boolean;
+  requiresPayment: boolean;
+  reportPrice: number;
+  message: string;
+}
+
+export async function fetchCheckQuota(): Promise<CheckQuotaDto> {
+  const headers = await getAuthHeaders();
+  const res = await fetch(apiUrl('/api/check-quota'), {
+    method: 'GET',
+    credentials: 'same-origin',
+    headers,
+  });
+  return parseResponse<CheckQuotaDto>(res);
 }
 
 export interface VehicleSearchResponse {
@@ -249,13 +283,16 @@ export interface VehicleSearchResponse {
   deduplicated?: boolean;
   requestId?: string;
   message?: string;
+  code?: string;
   preview?: VehiclePreviewData;
+  quota?: CheckQuotaDto;
 }
 
 export async function searchVehiclePreview(registrationNumber: string): Promise<VehicleSearchResponse> {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/vehicle/search'), {
     method: 'POST',
+    credentials: 'same-origin',
     headers,
     body: JSON.stringify({ registrationNumber }),
   });
@@ -271,13 +308,16 @@ export interface DlSearchResponse {
   deduplicated?: boolean;
   requestId?: string;
   message?: string;
+  code?: string;
   preview?: DlPreviewData;
+  quota?: CheckQuotaDto;
 }
 
 export async function searchDlPreview(licenceNumber: string, dob: string): Promise<DlSearchResponse> {
   const headers = await getAuthHeaders();
   const res = await fetch(apiUrl('/api/dl/search'), {
     method: 'POST',
+    credentials: 'same-origin',
     headers,
     body: JSON.stringify({ licenceNumber, dob }),
   });

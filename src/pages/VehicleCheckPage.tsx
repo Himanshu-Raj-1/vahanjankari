@@ -12,8 +12,10 @@ import {
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
 import {
+  fetchCheckQuota,
   searchVehiclePreview,
   validateNewOrder,
+  type CheckQuotaDto,
   type VehiclePreviewData,
 } from '../lib/apiClient';
 import {
@@ -55,11 +57,98 @@ export function VehicleCheckPage() {
   const [error, setError] = useState('');
   const [pendingNotice, setPendingNotice] = useState('');
   const [preview, setPreview] = useState<VehiclePreviewData | null>(null);
+  const [submittedRegNumber, setSubmittedRegNumber] = useState('');
+  const [quota, setQuota] = useState<CheckQuotaDto | null>(null);
+  const [guestLimitReached, setGuestLimitReached] = useState(false);
+  const [paymentRequiredLimit, setPaymentRequiredLimit] = useState(false);
   const [cachedHit, setCachedHit] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
 
   // Prevents accidental double-submit / duplicate Way2API billing
   const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchCheckQuota()
+      .then((q) => {
+        if (!active) return;
+        setQuota(q);
+        setGuestLimitReached(Boolean(q.requiresLogin));
+        setPaymentRequiredLimit(Boolean(q.requiresPayment));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
+
+  const startDirectPaidOrder = async (rawNumber: string) => {
+    if (creatingOrder) return;
+    const normalized = rawNumber.replace(/[\s\-]+/g, '').toUpperCase().trim();
+    if (!INDIAN_RC_REGEX.test(normalized)) {
+      setError('Enter a valid Indian registration number (e.g. DL3CAB1234 or 22BH4821AA).');
+      return;
+    }
+    if (isSuspendedPartner) {
+      setError(
+        'Your Partner account is currently suspended. RC Partner service access is disabled. Visit your Partner Dashboard for suspension details.',
+      );
+      return;
+    }
+    const activeUser = user;
+    if (!activeUser || !activeUser.emailVerified) {
+      openAuthModal(
+        `Sign in to create your tracked ₹${activePrice} Cashfree verification order.`,
+        () => {
+          void startDirectPaidOrder(normalized);
+        },
+      );
+      return;
+    }
+
+    setSubmittedRegNumber(normalized);
+    setCreatingOrder(true);
+    setError('');
+    try {
+      const existing = await findDuplicateActiveOrder(activeUser.uid, 'vehicle', normalized, '');
+      if (existing) {
+        navigate(`/payment/${existing.orderId}`);
+        return;
+      }
+
+      const validated = await validateNewOrder({
+        serviceType: 'vehicle',
+        queryNumber: normalized,
+        dob: '',
+        partnerId: isApprovedPartner ? partnerProfile?.partnerId : undefined,
+      });
+
+      const resolvedAmount = validated.expectedAmount ?? activePrice;
+      const resolvedRole = validated.accountRole || (isApprovedPartner ? 'partner' : 'normal_user');
+      const resolvedPartnerId =
+        validated.partnerId || (isApprovedPartner ? partnerProfile?.partnerId || '' : '');
+
+      await createOrderDoc({
+        orderId: validated.orderId,
+        userId: activeUser.uid,
+        userPhone: activeUser.phoneNumber || '',
+        userEmail: activeUser.email || '',
+        serviceType: 'vehicle',
+        queryNumber: normalized,
+        dob: '',
+        amount: resolvedAmount,
+        mode: validated.mode || 'production',
+        accountRole: resolvedRole,
+        partnerId: resolvedPartnerId,
+      });
+
+      navigate(`/payment/${validated.orderId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to create verification order.');
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
 
   const runSearch = async (rawNumber: string) => {
     if (inFlightRef.current) return;
@@ -73,12 +162,26 @@ export function VehicleCheckPage() {
       return;
     }
 
+    // Paid check flow: do NOT call free preview API once logged-in user exhausted free check
+    if (user && user.emailVerified && paymentRequiredLimit) {
+      setSubmittedRegNumber(normalized);
+      setPreview(null);
+      await startDirectPaidOrder(normalized);
+      return;
+    }
+
     inFlightRef.current = true;
     setLoading(true);
     setPreview(null);
+    setSubmittedRegNumber(normalized);
     setCachedHit(false);
     try {
       const res = await searchVehiclePreview(normalized);
+      if (res.quota) {
+        setQuota(res.quota);
+        setGuestLimitReached(Boolean(res.quota.requiresLogin));
+        setPaymentRequiredLimit(Boolean(res.quota.requiresPayment));
+      }
 
       if (!res || typeof res !== 'object' || res.providerStatus === 'PENDING' || !res.found || !res.preview) {
         if (res?.providerStatus === 'PENDING') {
@@ -110,7 +213,24 @@ export function VehicleCheckPage() {
         }).catch(() => {});
       }
     } catch (err) {
-      const e = err as Error;
+      const e = err as Error & { status?: number; code?: string; quota?: CheckQuotaDto };
+      if (e.quota) {
+        setQuota(e.quota);
+        setGuestLimitReached(Boolean(e.quota.requiresLogin));
+        setPaymentRequiredLimit(Boolean(e.quota.requiresPayment));
+      }
+      if (e.code === 'GUEST_FREE_LIMIT_REACHED' || e.status === 403) {
+        setGuestLimitReached(true);
+        setPreview(null);
+        setError('');
+        return;
+      }
+      if (e.code === 'USER_FREE_LIMIT_REACHED' || e.status === 402) {
+        setPaymentRequiredLimit(true);
+        setPreview(null);
+        setError('');
+        return;
+      }
       setError(e.message || 'Unable to retrieve vehicle registration details.');
       if (user && user.emailVerified) {
         void logSearchHistory({
@@ -145,12 +265,19 @@ export function VehicleCheckPage() {
       );
       return;
     }
+    const targetQueryNumber = (submittedRegNumber || regInput)
+      .replace(/[\s\-]+/g, '')
+      .toUpperCase()
+      .trim();
+    if (!INDIAN_RC_REGEX.test(targetQueryNumber)) {
+      setError('Enter a valid Indian registration number (e.g. DL3CAB1234 or 22BH4821AA).');
+      return;
+    }
+
     const activeUser = user;
     if (!activeUser || !activeUser.emailVerified) {
       openAuthModal(
-        'Sign in with Google to create your tracked ₹' +
-          activePrice +
-          ' UPI verification order.',
+        `Sign in to create your tracked ₹${activePrice} Cashfree verification order.`,
         () => {
           void proceedToUnlockOrder();
         },
@@ -164,7 +291,7 @@ export function VehicleCheckPage() {
       const existing = await findDuplicateActiveOrder(
         activeUser.uid,
         'vehicle',
-        preview.registrationNumber,
+        targetQueryNumber,
         '',
       );
       if (existing) {
@@ -174,7 +301,7 @@ export function VehicleCheckPage() {
 
       const validated = await validateNewOrder({
         serviceType: 'vehicle',
-        queryNumber: preview.registrationNumber,
+        queryNumber: targetQueryNumber,
         dob: '',
         partnerId: isApprovedPartner ? partnerProfile?.partnerId : undefined,
       });
@@ -190,7 +317,7 @@ export function VehicleCheckPage() {
         userPhone: activeUser.phoneNumber || '',
         userEmail: activeUser.email || '',
         serviceType: 'vehicle',
-        queryNumber: preview.registrationNumber,
+        queryNumber: targetQueryNumber,
         dob: '',
         amount: resolvedAmount,
         mode: validated.mode || 'production',
@@ -293,17 +420,91 @@ export function VehicleCheckPage() {
               </div>
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || creatingOrder}
                 className="btn-press px-6 py-3 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0"
               >
-                {loading ? t.common.loading : t.vehicle.button}
+                {loading || creatingOrder
+                  ? t.common.loading
+                  : user && user.emailVerified && paymentRequiredLimit
+                    ? `Pay ₹${activePrice} & Download Report`
+                    : t.vehicle.button}
               </button>
             </div>
-            <p className="text-xs text-muted dark:text-slate-400 mt-2">
-              Enter your Indian RTO registration number without spaces (e.g. DL3CAB1234 or 22BH4821AA).
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2 mt-2">
+              <p className="text-xs text-muted dark:text-slate-400">
+                Enter your Indian RTO registration number without spaces (e.g. DL3CAB1234 or 22BH4821AA).
+              </p>
+              {quota && (
+                <p className="text-xs font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                  {quota.actorType === 'guest'
+                    ? `Free checks remaining: ${quota.guestRemaining} of ${quota.guestLimit}`
+                    : quota.userRemaining > 0
+                      ? `Account free check remaining: ${quota.userRemaining} of ${quota.userLimit}`
+                      : `Free check used · Full report: ₹${activePrice}`}
+                </p>
+              )}
+            </div>
           </div>
         </form>
+
+        {guestLimitReached && !user && (
+          <div className="mt-5 p-5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 space-y-3">
+            <div className="flex items-start gap-2.5 text-sm text-amber-950 dark:text-amber-100">
+              <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">
+                  You have used your 2 free checks. Please log in or sign up to continue.
+                </p>
+                <p className="text-xs text-amber-900/90 dark:text-amber-200/90 mt-1">
+                  You have used your 2 free checks. Please log in or create an account to continue checking RC and Driving Licence details.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 pl-6">
+              <button
+                type="button"
+                onClick={() => openAuthModal('You have used your 2 free checks. Please log in or create an account to continue checking RC and Driving Licence details.')}
+                className="btn-press px-4 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg transition-colors"
+              >
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('Create your VahanJankari account to continue checking RC and Driving Licence details.')}
+                className="btn-press px-4 py-2 text-xs font-semibold text-navy-950 dark:text-white bg-white dark:bg-slate-800 border border-amber-300 dark:border-slate-600 hover:bg-amber-100/60 dark:hover:bg-slate-700 rounded-lg transition-colors"
+              >
+                Create Account
+              </button>
+            </div>
+          </div>
+        )}
+
+        {paymentRequiredLimit && user && !preview && (
+          <div className="mt-5 p-5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 space-y-3">
+            <div className="flex items-start gap-2.5 text-sm text-navy-950 dark:text-blue-100">
+              <ShieldAlert className="w-4 h-4 text-royal-600 dark:text-blue-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">
+                  You have used your free check. Pay ₹{activePrice} to continue and download your full report.
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Enter the vehicle registration number above and proceed directly to secure Cashfree checkout. Your full PDF report unlocks automatically after payment confirmation.
+                </p>
+              </div>
+            </div>
+            <div className="pl-6">
+              <button
+                type="button"
+                disabled={creatingOrder || isSuspendedPartner}
+                onClick={() => void startDirectPaidOrder(regInput || submittedRegNumber)}
+                className="btn-press inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                {creatingOrder ? 'Creating Order...' : `Pay ₹${activePrice} & Download Full Report`}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {pendingNotice && (
           <div className="mt-5 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
@@ -440,8 +641,9 @@ export function VehicleCheckPage() {
             <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-hairline dark:border-slate-700 flex items-start gap-2.5 text-xs text-muted dark:text-slate-300 leading-relaxed">
               <ShieldAlert className="w-4 h-4 text-navy-900 dark:text-blue-400 shrink-0 mt-0.5" />
               <span>
-                You will pay via UPI QR and enter your UTR reference. Reports unlock strictly after
-                administrator verification. Third-party informational report only.
+                Pay securely via Cashfree (UPI, QR Code, or other available methods). Reports
+                unlock automatically after server payment verification. Third-party informational
+                report only.
               </span>
             </div>
 

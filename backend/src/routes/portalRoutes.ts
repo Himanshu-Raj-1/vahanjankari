@@ -33,6 +33,7 @@ import {
   supportTicketCreateSchema,
   updateProfileSchema,
 } from '../validators/schemas.js';
+import { associateGuestWithUser } from '../services/checkQuotaService.js';
 import type { BlogArticleRecord, SeoGlobalSettings, SeoPageConfig } from '../../../shared/seoConfig.js';
 
 export const portalRouter = Router();
@@ -66,6 +67,8 @@ portalRouter.post(
         createdAt: p.createdAt?.toISOString() ?? null,
         updatedAt: p.updatedAt?.toISOString() ?? null,
       };
+      // Non-destructively link guest free-check history to authenticated account
+      await associateGuestWithUser(req, res, authUser);
     } catch {
       // Allow auth verification even before DB is provisioned
     }
@@ -323,6 +326,17 @@ portalRouter.post(
 
     const pricing = await resolveServerPricingForUser(authUser.id);
     const orderId = parsed.orderId || makeId('VJ');
+
+    // Prevent orderId conflict from touching another user's order
+    const [existingOrder] = await db
+      .select()
+      .from(orders)
+      .where(eq(orders.orderId, orderId))
+      .limit(1);
+    if (existingOrder && !authUser.isAdmin && existingOrder.userId !== authUser.id) {
+      throw new ForbiddenError('Order ID belongs to another user.');
+    }
+
     const [saved] = await db
       .insert(orders)
       .values({

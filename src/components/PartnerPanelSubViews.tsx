@@ -91,17 +91,21 @@ export function PartnerRcServiceView({
   const [searching, setSearching] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [error, setError] = useState('');
+  const [paymentRequired, setPaymentRequired] = useState(false);
+  const [submittedRegNo, setSubmittedRegNo] = useState('');
   const [preview, setPreview] = useState<VehiclePreviewData | null>(null);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setPaymentRequired(false);
     setPreview(null);
     const cleaned = regNo.replace(/[\s\-]+/g, '').toUpperCase().trim();
     if (cleaned.length < 6) {
       setError('Enter a valid Indian vehicle registration number (e.g. MH12DE1433).');
       return;
     }
+    setSubmittedRegNo(cleaned);
     setSearching(true);
     try {
       const res = await searchVehiclePreview(cleaned);
@@ -119,30 +123,35 @@ export function PartnerRcServiceView({
         void logSearchHistory({
           userId: user.uid,
           serviceType: 'vehicle',
-          queryNumber: res.preview.registrationNumber,
+          queryNumber: cleaned,
           maskedSummary: `${res.preview.manufacturer} ${res.preview.model} (${res.preview.rtoName})`,
           mode: res.mode,
           status: 'found',
         }).catch(() => undefined);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch vehicle details.');
+      const e2 = err as Error & { status?: number; code?: string };
+      if (e2.code === 'USER_FREE_LIMIT_REACHED' || e2.status === 402) {
+        setPaymentRequired(true);
+        setError('');
+        return;
+      }
+      setError(e2.message || 'Unable to fetch vehicle details.');
     } finally {
       setSearching(false);
     }
   }
 
-  async function handleCreatePartnerOrder() {
-    if (!preview || !user) return;
+  async function handleCreatePartnerOrder(rawOverride?: string) {
+    const targetReg = (rawOverride || submittedRegNo || regNo)
+      .replace(/[\s\-]+/g, '')
+      .toUpperCase()
+      .trim();
+    if (!targetReg || !user) return;
     setError('');
     setCreatingOrder(true);
     try {
-      const duplicate = await findDuplicateActiveOrder(
-        user.uid,
-        'vehicle',
-        preview.registrationNumber,
-        '',
-      );
+      const duplicate = await findDuplicateActiveOrder(user.uid, 'vehicle', targetReg, '');
       if (duplicate) {
         navigate(`/payment/${duplicate.orderId}`);
         return;
@@ -150,7 +159,7 @@ export function PartnerRcServiceView({
 
       const validated = await validateNewOrder({
         serviceType: 'vehicle',
-        queryNumber: preview.registrationNumber,
+        queryNumber: targetReg,
         partnerId: partnerProfile.partnerId,
       });
 
@@ -161,7 +170,7 @@ export function PartnerRcServiceView({
         userPhone: partnerProfile.mobile || profile?.phoneNumber || '',
         userEmail: user.email || partnerProfile.email,
         serviceType: 'vehicle',
-        queryNumber: preview.registrationNumber,
+        queryNumber: targetReg,
         dob: '',
         amount: orderAmount,
         mode: validated.mode || portalMode,
@@ -224,6 +233,22 @@ export function PartnerRcServiceView({
           </button>
         </form>
 
+        {paymentRequired && !preview && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 dark:border-blue-900/50 dark:bg-blue-950/30 p-3.5 text-xs text-navy-950 dark:text-blue-200">
+            <span>
+              You have used your free check. Pay ₹{partnerPrice} to continue and download your full RC report.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCreatePartnerOrder(submittedRegNo || regNo)}
+              disabled={creatingOrder}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F59E0B] px-4 py-2 text-xs font-extrabold text-[#142B4A] hover:bg-amber-400 cursor-pointer"
+            >
+              {creatingOrder ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <>Pay ₹{partnerPrice} &amp; Download <ArrowRight className="h-3.5 w-3.5" /></>}
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -245,7 +270,7 @@ export function PartnerRcServiceView({
             </div>
             <button
               type="button"
-              onClick={handleCreatePartnerOrder}
+              onClick={() => void handleCreatePartnerOrder()}
               disabled={creatingOrder}
               className="inline-flex items-center gap-2 rounded-lg bg-[#F59E0B] px-5 py-2.5 text-sm font-extrabold text-[#142B4A] hover:bg-amber-400 cursor-pointer"
             >
@@ -307,17 +332,23 @@ export function PartnerDlServiceView({
   const [searching, setSearching] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
   const [error, setError] = useState('');
+  const [paymentRequired, setPaymentRequired] = useState(false);
+  const [submittedDlNo, setSubmittedDlNo] = useState('');
+  const [submittedDob, setSubmittedDob] = useState('');
   const [preview, setPreview] = useState<DlPreviewData | null>(null);
 
   async function handleSearch(e: React.FormEvent) {
     e.preventDefault();
     setError('');
+    setPaymentRequired(false);
     setPreview(null);
     const cleaned = licenceNumber.replace(/[\s\-/]+/g, '').toUpperCase().trim();
     if (cleaned.length < 10 || !dob) {
       setError('Enter both a valid Driving Licence number and Date of Birth.');
       return;
     }
+    setSubmittedDlNo(cleaned);
+    setSubmittedDob(dob);
     setSearching(true);
     try {
       const res = await searchDlPreview(cleaned, dob);
@@ -335,25 +366,36 @@ export function PartnerDlServiceView({
         void logSearchHistory({
           userId: user.uid,
           serviceType: 'dl',
-          queryNumber: res.preview.licenceNumber,
+          queryNumber: cleaned,
           maskedSummary: `${res.preview.maskedHolderName} (${res.preview.issuingRto})`,
           mode: res.mode,
           status: 'found',
         }).catch(() => undefined);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to fetch Driving Licence details.');
+      const e2 = err as Error & { status?: number; code?: string };
+      if (e2.code === 'USER_FREE_LIMIT_REACHED' || e2.status === 402) {
+        setPaymentRequired(true);
+        setError('');
+        return;
+      }
+      setError(e2.message || 'Unable to fetch Driving Licence details.');
     } finally {
       setSearching(false);
     }
   }
 
-  async function handleCreatePartnerOrder() {
-    if (!preview || !user) return;
+  async function handleCreatePartnerOrder(rawDlOverride?: string, rawDobOverride?: string) {
+    const targetDl = (rawDlOverride || submittedDlNo || licenceNumber)
+      .replace(/[\s\-/]+/g, '')
+      .toUpperCase()
+      .trim();
+    const targetDob = rawDobOverride || submittedDob || dob;
+    if (!targetDl || !targetDob || !user) return;
     setError('');
     setCreatingOrder(true);
     try {
-      const duplicate = await findDuplicateActiveOrder(user.uid, 'dl', preview.licenceNumber, dob);
+      const duplicate = await findDuplicateActiveOrder(user.uid, 'dl', targetDl, targetDob);
       if (duplicate) {
         navigate(`/payment/${duplicate.orderId}`);
         return;
@@ -361,8 +403,8 @@ export function PartnerDlServiceView({
 
       const validated = await validateNewOrder({
         serviceType: 'dl',
-        queryNumber: preview.licenceNumber,
-        dob,
+        queryNumber: targetDl,
+        dob: targetDob,
         partnerId: partnerProfile.partnerId,
       });
 
@@ -373,8 +415,8 @@ export function PartnerDlServiceView({
         userPhone: partnerProfile.mobile || profile?.phoneNumber || '',
         userEmail: user.email || partnerProfile.email,
         serviceType: 'dl',
-        queryNumber: preview.licenceNumber,
-        dob,
+        queryNumber: targetDl,
+        dob: targetDob,
         amount: orderAmount,
         mode: validated.mode || portalMode,
         accountRole: validated.accountRole || 'partner',
@@ -442,6 +484,22 @@ export function PartnerDlServiceView({
           </button>
         </form>
 
+        {paymentRequired && !preview && (
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-blue-200 bg-blue-50 dark:border-blue-900/50 dark:bg-blue-950/30 p-3.5 text-xs text-navy-950 dark:text-blue-200">
+            <span>
+              You have used your free check. Pay ₹{partnerPrice} to continue and download your full DL report.
+            </span>
+            <button
+              type="button"
+              onClick={() => void handleCreatePartnerOrder(submittedDlNo || licenceNumber, submittedDob || dob)}
+              disabled={creatingOrder}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#F59E0B] px-4 py-2 text-xs font-extrabold text-[#142B4A] hover:bg-amber-400 cursor-pointer"
+            >
+              {creatingOrder ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <>Pay ₹{partnerPrice} &amp; Download <ArrowRight className="h-3.5 w-3.5" /></>}
+            </button>
+          </div>
+        )}
+
         {error && (
           <div className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 dark:border-red-900/50 dark:bg-red-950/30 p-3 text-xs text-red-700 dark:text-red-300">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -463,7 +521,7 @@ export function PartnerDlServiceView({
             </div>
             <button
               type="button"
-              onClick={handleCreatePartnerOrder}
+              onClick={() => void handleCreatePartnerOrder()}
               disabled={creatingOrder}
               className="inline-flex items-center gap-2 rounded-lg bg-[#F59E0B] px-5 py-2.5 text-sm font-extrabold text-[#142B4A] hover:bg-amber-400 cursor-pointer"
             >

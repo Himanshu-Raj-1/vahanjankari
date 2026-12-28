@@ -873,7 +873,7 @@ export async function unlockVerifiedReport(params: {
     }
   }
 
-  const [savedReport] = await db
+  const insertedReports = await db
     .insert(reports)
     .values({
       reportId,
@@ -892,7 +892,26 @@ export async function unlockVerifiedReport(params: {
       reportData,
       downloadCount: 0,
     })
+    .onConflictDoNothing({ target: reports.orderId })
     .returning();
+
+  let savedReport = insertedReports[0];
+  if (!savedReport) {
+    const [concurrent] = await db
+      .select()
+      .from(reports)
+      .where(eq(reports.orderId, params.vahanOrderId))
+      .limit(1);
+    if (concurrent) {
+      return {
+        unlocked: true,
+        cachedFromDb: true,
+        providerStatus: 'SUCCESS',
+        report: serializeReport(concurrent),
+      };
+    }
+    throw new Error('Failed to persist unlocked report record.');
+  }
 
   const [updatedCfOrder] = await db
     .update(cashfreeOrders)

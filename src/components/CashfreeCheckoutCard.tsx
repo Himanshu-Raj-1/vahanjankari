@@ -279,7 +279,7 @@ export function CashfreeCheckoutCard({
         <div className="space-y-1">
           <div className="text-sm font-bold text-ink dark:text-white">
             {verifying
-              ? 'Verifying Cashfree Payment...'
+              ? 'Verifying your payment. Please wait.'
               : `Opening Cashfree Payment (₹${Number(displayAmount || 0).toFixed(0)})...`}
           </div>
           <p className="text-xs text-muted dark:text-slate-400">

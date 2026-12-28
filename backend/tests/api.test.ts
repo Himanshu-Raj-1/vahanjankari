@@ -18,6 +18,7 @@ import {
   generatePartnerReceiptPdfBytes,
   generateVerificationPdfBytes,
 } from '../src/services/pdfService.js';
+import { resetCheckQuotaMemoryForTesting } from '../src/services/checkQuotaService.js';
 
 const ORIGINAL_ENV = { ...process.env };
 
@@ -42,12 +43,14 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     setAuthTokenVerifierForTesting(null);
     setWay2ApiFetchForTesting(null);
     setCashfreeFetchForTesting(null);
+    resetCheckQuotaMemoryForTesting();
   });
 
   afterEach(() => {
     setAuthTokenVerifierForTesting(null);
     setWay2ApiFetchForTesting(null);
     setCashfreeFetchForTesting(null);
+    resetCheckQuotaMemoryForTesting();
     restoreEnv();
   });
 
@@ -197,7 +200,11 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
 
     expect(rcRes.status).toBe(200);
     expect(rcRes.body.found).toBe(true);
-    expect(rcRes.body.preview.registrationNumber).toBe('MH12DE1433');
+    expect(rcRes.body.preview.registrationNumber).toBe('M********3');
+    expect(rcRes.body.preview.registrationStatus).toBe('A****E');
+    expect(rcRes.body.preview.registrationYear).toBe('****');
+    expect(rcRes.body.preview.maskedOwnerName).toBe('R*****************A');
+    expect(rcRes.body.preview.maskedChassis).toBe('M***************4');
     expect(rcRes.body.preview.maskedOwnerName).not.toContain('RAJESH');
     expect(rcRes.body.preview.maskedChassis).not.toContain('00987654');
     expect(JSON.stringify(rcRes.body)).not.toContain('K12MN4567890');
@@ -260,6 +267,11 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
 
     expect(dlRes.status).toBe(200);
     expect(dlRes.body.found).toBe(true);
+    expect(dlRes.body.preview.licenceNumber).toBe('M*************5');
+    expect(dlRes.body.preview.status).toBe('A****E');
+    expect(dlRes.body.preview.maskedHolderName).toBe('A*********A');
+    expect(dlRes.body.preview.issuingRto).toBe('P******O');
+    expect(dlRes.body.preview.issuingState).toBe('M*********a');
     expect(dlRes.body.preview.maskedHolderName).not.toContain('ANITA');
     expect(JSON.stringify(dlRes.body)).not.toContain('SURESH VERMA');
     expect(JSON.stringify(dlRes.body)).not.toContain('123 SECRET STREET');

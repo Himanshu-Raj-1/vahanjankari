@@ -13,6 +13,12 @@ import { optionalAuth, requireAdmin, requireAuth, type AuthenticatedRequest } fr
 import { verificationApiLimiter } from '../middleware/security.js';
 import { reports, requireDb } from '../repositories/portalRepository.js';
 import { generateVerificationPdfBytes, sendPdfResponse } from '../services/pdfService.js';
+import {
+  checkQuotaAllowed,
+  getCheckQuotaStatus,
+  hashQueryValue,
+  recordSuccessfulFreeCheck,
+} from '../services/checkQuotaService.js';
 import { asyncHandler, BadRequestError, ForbiddenError, NotFoundError } from '../utils/errors.js';
 import {
   dlSearchSchema,
@@ -23,17 +29,42 @@ import {
 
 export const verificationRouter = Router();
 
-// Public/Authenticated masked RC preview lookup via Way2API
+// Check current shared RC + DL free check quota (sets signed HttpOnly guest cookie if missing)
+verificationRouter.get(
+  '/check-quota',
+  optionalAuth,
+  asyncHandler(async (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const quota = await getCheckQuotaStatus({ req, res, authUser });
+    res.status(200).json(quota);
+  }),
+);
+
+// Public/Authenticated masked RC preview lookup via Way2API (quota-enforced before upstream call)
 verificationRouter.post(
   '/vehicle/search',
   verificationApiLimiter,
   optionalAuth,
   asyncHandler(async (req, res) => {
     const parsed = vehicleSearchSchema.parse(req.body);
-    const actorUid = (req as AuthenticatedRequest).authUser?.id || 'anonymous';
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const actorUid = authUser?.id || 'anonymous';
+
+    const gate = await checkQuotaAllowed({ req, res, authUser });
+    if (!gate.allowed) {
+      res.status(gate.httpStatus || 403).json({
+        found: false,
+        error: gate.code,
+        code: gate.code,
+        message: gate.message,
+        quota: gate.quota,
+      });
+      return;
+    }
+
     try {
       const result = await lookupVehicleRecord(parsed.registrationNumber, { actorUid });
-      if (!result.found || !result.record) {
+      if (!result.found || !result.record || result.providerStatus === 'PENDING') {
         res.status(200).json({
           found: false,
           mode: result.mode,
@@ -43,6 +74,25 @@ verificationRouter.post(
           deduplicated: result.deduplicated,
           requestId: result.requestId,
           message: result.message,
+          quota: gate.quota,
+        });
+        return;
+      }
+
+      const usage = await recordSuccessfulFreeCheck({
+        req,
+        res,
+        authUser,
+        serviceType: 'vehicle',
+        queryHash: hashQueryValue('vehicle', parsed.registrationNumber),
+      });
+      if (!usage.allowed) {
+        res.status(usage.httpStatus || 403).json({
+          found: false,
+          error: usage.code,
+          code: usage.code,
+          message: usage.message,
+          quota: usage.quota,
         });
         return;
       }
@@ -56,6 +106,7 @@ verificationRouter.post(
         deduplicated: result.deduplicated,
         requestId: result.requestId,
         preview: buildVehiclePreview(result.record),
+        quota: usage.quota,
       });
     } catch (err) {
       if (err instanceof Way2ApiError) {
@@ -65,6 +116,7 @@ verificationRouter.post(
           providerStatus: 'ERROR',
           charged: err.charged,
           requestId: err.correlationId,
+          quota: gate.quota,
         });
         return;
       }
@@ -73,7 +125,7 @@ verificationRouter.post(
   }),
 );
 
-// Public/Authenticated masked DL preview lookup via Way2API
+// Public/Authenticated masked DL preview lookup via Way2API (quota-enforced before upstream call)
 verificationRouter.post(
   '/dl/search',
   verificationApiLimiter,
@@ -81,11 +133,24 @@ verificationRouter.post(
   asyncHandler(async (req, res) => {
     const parsed = dlSearchSchema.parse(req.body);
     const dobFormatted = normalizeDobToWay2Api(parsed.dob)!;
-    const actorUid = (req as AuthenticatedRequest).authUser?.id || 'anonymous';
+    const authUser = (req as AuthenticatedRequest).authUser;
+    const actorUid = authUser?.id || 'anonymous';
+
+    const gate = await checkQuotaAllowed({ req, res, authUser });
+    if (!gate.allowed) {
+      res.status(gate.httpStatus || 403).json({
+        found: false,
+        error: gate.code,
+        code: gate.code,
+        message: gate.message,
+        quota: gate.quota,
+      });
+      return;
+    }
 
     try {
       const result = await lookupDlRecord(parsed.licenceNumber, dobFormatted, { actorUid });
-      if (!result.found || !result.record) {
+      if (!result.found || !result.record || result.providerStatus === 'PENDING') {
         res.status(200).json({
           found: false,
           mode: result.mode,
@@ -95,6 +160,25 @@ verificationRouter.post(
           deduplicated: result.deduplicated,
           requestId: result.requestId,
           message: result.message,
+          quota: gate.quota,
+        });
+        return;
+      }
+
+      const usage = await recordSuccessfulFreeCheck({
+        req,
+        res,
+        authUser,
+        serviceType: 'dl',
+        queryHash: hashQueryValue('dl', parsed.licenceNumber),
+      });
+      if (!usage.allowed) {
+        res.status(usage.httpStatus || 403).json({
+          found: false,
+          error: usage.code,
+          code: usage.code,
+          message: usage.message,
+          quota: usage.quota,
         });
         return;
       }
@@ -108,6 +192,7 @@ verificationRouter.post(
         deduplicated: result.deduplicated,
         requestId: result.requestId,
         preview: buildDlPreview(result.record),
+        quota: usage.quota,
       });
     } catch (err) {
       if (err instanceof Way2ApiError) {
@@ -117,6 +202,7 @@ verificationRouter.post(
           providerStatus: 'ERROR',
           charged: err.charged,
           requestId: err.correlationId,
+          quota: gate.quota,
         });
         return;
       }
@@ -130,6 +216,7 @@ verificationRouter.post(
   '/reports/generate-pdf',
   requireAuth,
   asyncHandler(async (req, res) => {
+    const authUser = (req as AuthenticatedRequest).authUser!;
     const body = req.body as Record<string, unknown>;
     const serviceType = serviceTypeSchema.parse(body.serviceType);
     const reportId = String(body.reportId || 'RPT').slice(0, 64);
@@ -139,21 +226,45 @@ verificationRouter.post(
       throw new BadRequestError('queryNumber is required to generate PDF report.');
     }
 
+    let trustedReportData: Record<string, string | number | boolean | null> =
+      body.reportData && typeof body.reportData === 'object'
+        ? (body.reportData as Record<string, string | number | boolean | null>)
+        : {};
+    let trustedQueryNumber = queryNumber;
+    let trustedUtr = typeof body.utr === 'string' ? body.utr : undefined;
+    let trustedGeneratedAt = typeof body.generatedAtIso === 'string' ? body.generatedAtIso : undefined;
+
+    try {
+      const db = requireDb();
+      const [stored] = await db.select().from(reports).where(eq(reports.reportId, reportId)).limit(1);
+      if (stored) {
+        if (!authUser.isAdmin && (stored.userId !== authUser.id || stored.status !== 'unlocked')) {
+          throw new ForbiddenError('You do not have access to this report.');
+        }
+        trustedQueryNumber = stored.queryNumber;
+        trustedUtr = stored.paymentReference || trustedUtr;
+        trustedGeneratedAt = stored.generatedAt.toISOString();
+        if (stored.reportData && typeof stored.reportData === 'object') {
+          trustedReportData = stored.reportData as Record<string, string | number | boolean | null>;
+        }
+      }
+    } catch (err) {
+      if (err instanceof ForbiddenError) throw err;
+      // Ignore DB unavailable in non-DB environments
+    }
+
     const pdfBytes = await generateVerificationPdfBytes({
       reportId,
       orderId,
       serviceType,
-      queryNumber,
+      queryNumber: trustedQueryNumber,
       mode: body.mode === 'demo' ? 'demo' : 'production',
-      utr: typeof body.utr === 'string' ? body.utr : undefined,
-      generatedAtIso: typeof body.generatedAtIso === 'string' ? body.generatedAtIso : undefined,
-      reportData:
-        body.reportData && typeof body.reportData === 'object'
-          ? (body.reportData as Record<string, string | number | boolean | null>)
-          : {},
+      utr: trustedUtr,
+      generatedAtIso: trustedGeneratedAt,
+      reportData: trustedReportData,
     });
 
-    const filename = `VahanJankari_${serviceType.toUpperCase()}_${queryNumber.replace(/[^A-Z0-9]/gi, '')}_${reportId.replace(/[^A-Z0-9-]/gi, '')}.pdf`;
+    const filename = `VahanJankari_${serviceType.toUpperCase()}_${trustedQueryNumber.replace(/[^A-Z0-9]/gi, '')}_${reportId.replace(/[^A-Z0-9-]/gi, '')}.pdf`;
     sendPdfResponse(res, filename, pdfBytes);
   }),
 );

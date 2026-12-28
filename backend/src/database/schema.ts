@@ -628,3 +628,66 @@ export const partnerSequences = pgTable('partner_sequences', {
   updatedBy: text('updated_by').notNull().default('system'),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ============================================================================
+// 6. Free Check Quota Tracking (Shared RC + DL Combined Limits)
+// ============================================================================
+
+export const guestCheckQuotas = pgTable(
+  'guest_check_quotas',
+  {
+    guestIdHash: text('guest_id_hash').primaryKey(),
+    fingerprintHash: text('fingerprint_hash').notNull().default(''),
+    successfulChecks: integer('successful_checks').notNull().default(0),
+    maxFreeChecks: integer('max_free_checks').notNull().default(2),
+    lastServiceType: text('last_service_type').notNull().default(''),
+    linkedUserId: text('linked_user_id'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    fingerprintIdx: index('idx_guest_check_quotas_fingerprint').on(table.fingerprintHash),
+    linkedUserIdx: index('idx_guest_check_quotas_linked_user').on(table.linkedUserId),
+  }),
+);
+
+export const userFreeCheckUsage = pgTable(
+  'user_free_check_usage',
+  {
+    userId: text('user_id')
+      .primaryKey()
+      .references(() => profiles.id, { onDelete: 'cascade' }),
+    freeChecksUsed: integer('free_checks_used').notNull().default(0),
+    maxFreeChecks: integer('max_free_checks').notNull().default(1),
+    firstFreeServiceType: text('first_free_service_type').notNull().default(''),
+    firstFreeQueryHash: text('first_free_query_hash').notNull().default(''),
+    linkedGuestIdHash: text('linked_guest_id_hash'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    linkedGuestIdx: index('idx_user_free_check_linked_guest').on(table.linkedGuestIdHash),
+  }),
+);
+
+export const freeCheckEvents = pgTable(
+  'free_check_events',
+  {
+    id: serial('id').primaryKey(),
+    actorType: text('actor_type').notNull(), // 'guest' | 'user'
+    actorHash: text('actor_hash').notNull(),
+    userId: text('user_id'),
+    guestIdHash: text('guest_id_hash'),
+    fingerprintHash: text('fingerprint_hash').notNull().default(''),
+    serviceType: text('service_type').notNull(), // 'vehicle' | 'dl'
+    queryHash: text('query_hash').notNull().default(''),
+    idempotencyKey: text('idempotency_key').notNull().unique(),
+    consumedFree: boolean('consumed_free').notNull().default(true),
+    status: text('status').notNull().default('success'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    actorIdx: index('idx_free_check_events_actor').on(table.actorType, table.actorHash, table.createdAt),
+    userIdx: index('idx_free_check_events_user').on(table.userId, table.createdAt),
+  }),
+);

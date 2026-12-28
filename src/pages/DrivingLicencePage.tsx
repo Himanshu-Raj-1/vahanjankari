@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
@@ -11,7 +11,13 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
-import { searchDlPreview, validateNewOrder, type DlPreviewData } from '../lib/apiClient';
+import {
+  fetchCheckQuota,
+  searchDlPreview,
+  validateNewOrder,
+  type CheckQuotaDto,
+  type DlPreviewData,
+} from '../lib/apiClient';
 import {
   createOrderDoc,
   findDuplicateActiveOrder,
@@ -50,11 +56,104 @@ export function DrivingLicencePage() {
   const [error, setError] = useState('');
   const [pendingNotice, setPendingNotice] = useState('');
   const [preview, setPreview] = useState<DlPreviewData | null>(null);
+  const [submittedDlNumber, setSubmittedDlNumber] = useState('');
+  const [submittedDob, setSubmittedDob] = useState('');
+  const [quota, setQuota] = useState<CheckQuotaDto | null>(null);
+  const [guestLimitReached, setGuestLimitReached] = useState(false);
+  const [paymentRequiredLimit, setPaymentRequiredLimit] = useState(false);
   const [cachedHit, setCachedHit] = useState(false);
   const [creatingOrder, setCreatingOrder] = useState(false);
 
   // Prevents accidental double-submit / duplicate Way2API billing
   const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    let active = true;
+    void fetchCheckQuota()
+      .then((q) => {
+        if (!active) return;
+        setQuota(q);
+        setGuestLimitReached(Boolean(q.requiresLogin));
+        setPaymentRequiredLimit(Boolean(q.requiresPayment));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [user?.uid]);
+
+  const startDirectPaidOrder = async (rawDl: string, rawDob: string) => {
+    if (creatingOrder) return;
+    const normalizedDl = rawDl.replace(/[\s\-/]+/g, '').toUpperCase().trim();
+    if (!INDIAN_DL_REGEX.test(normalizedDl)) {
+      setError('Enter a valid Indian Driving Licence number (e.g. MH0320140001234).');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(rawDob)) {
+      setError('Please select a valid Date of Birth.');
+      return;
+    }
+    if (isSuspendedPartner) {
+      setError(
+        'Your Partner account is currently suspended. DL Partner service access is disabled. Visit your Partner Dashboard for suspension details.',
+      );
+      return;
+    }
+    const activeUser = user;
+    if (!activeUser || !activeUser.emailVerified) {
+      openAuthModal(
+        `Sign in to create your tracked ₹${activePrice} Cashfree verification order.`,
+        () => {
+          void startDirectPaidOrder(normalizedDl, rawDob);
+        },
+      );
+      return;
+    }
+
+    setSubmittedDlNumber(normalizedDl);
+    setSubmittedDob(rawDob);
+    setCreatingOrder(true);
+    setError('');
+    try {
+      const existing = await findDuplicateActiveOrder(activeUser.uid, 'dl', normalizedDl, rawDob);
+      if (existing) {
+        navigate(`/payment/${existing.orderId}`);
+        return;
+      }
+
+      const validated = await validateNewOrder({
+        serviceType: 'dl',
+        queryNumber: normalizedDl,
+        dob: rawDob,
+        partnerId: isApprovedPartner ? partnerProfile?.partnerId : undefined,
+      });
+
+      const resolvedAmount = validated.expectedAmount ?? activePrice;
+      const resolvedRole = validated.accountRole || (isApprovedPartner ? 'partner' : 'normal_user');
+      const resolvedPartnerId =
+        validated.partnerId || (isApprovedPartner ? partnerProfile?.partnerId || '' : '');
+
+      await createOrderDoc({
+        orderId: validated.orderId,
+        userId: activeUser.uid,
+        userPhone: activeUser.phoneNumber || '',
+        userEmail: activeUser.email || '',
+        serviceType: 'dl',
+        queryNumber: normalizedDl,
+        dob: rawDob,
+        amount: resolvedAmount,
+        mode: validated.mode || 'production',
+        accountRole: resolvedRole,
+        partnerId: resolvedPartnerId,
+      });
+
+      navigate(`/payment/${validated.orderId}`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not create driving licence report order.');
+    } finally {
+      setCreatingOrder(false);
+    }
+  };
 
   const runSearch = async (rawDl: string, rawDob: string) => {
     if (inFlightRef.current) return;
@@ -72,12 +171,28 @@ export function DrivingLicencePage() {
       return;
     }
 
+    // Paid check flow: do NOT call free preview API once logged-in user exhausted free check
+    if (user && user.emailVerified && paymentRequiredLimit) {
+      setSubmittedDlNumber(normalizedDl);
+      setSubmittedDob(rawDob);
+      setPreview(null);
+      await startDirectPaidOrder(normalizedDl, rawDob);
+      return;
+    }
+
     inFlightRef.current = true;
     setLoading(true);
     setPreview(null);
+    setSubmittedDlNumber(normalizedDl);
+    setSubmittedDob(rawDob);
     setCachedHit(false);
     try {
       const res = await searchDlPreview(normalizedDl, rawDob);
+      if (res.quota) {
+        setQuota(res.quota);
+        setGuestLimitReached(Boolean(res.quota.requiresLogin));
+        setPaymentRequiredLimit(Boolean(res.quota.requiresPayment));
+      }
 
       if (res.providerStatus === 'PENDING' || !res.found || !res.preview) {
         if (res.providerStatus === 'PENDING') {
@@ -105,7 +220,25 @@ export function DrivingLicencePage() {
         }).catch(() => {});
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to fetch driving licence preview.';
+      const e = err as Error & { status?: number; code?: string; quota?: CheckQuotaDto };
+      if (e.quota) {
+        setQuota(e.quota);
+        setGuestLimitReached(Boolean(e.quota.requiresLogin));
+        setPaymentRequiredLimit(Boolean(e.quota.requiresPayment));
+      }
+      if (e.code === 'GUEST_FREE_LIMIT_REACHED' || e.status === 403) {
+        setGuestLimitReached(true);
+        setPreview(null);
+        setError('');
+        return;
+      }
+      if (e.code === 'USER_FREE_LIMIT_REACHED' || e.status === 402) {
+        setPaymentRequiredLimit(true);
+        setPreview(null);
+        setError('');
+        return;
+      }
+      const msg = e.message || 'Unable to fetch driving licence preview.';
       setError(msg);
       if (user && user.emailVerified) {
         void logSearchHistory({
@@ -136,12 +269,20 @@ export function DrivingLicencePage() {
       );
       return;
     }
+    const targetDl = (submittedDlNumber || dlInput)
+      .replace(/[\s\-/]+/g, '')
+      .toUpperCase()
+      .trim();
+    const targetDob = submittedDob || dobInput;
+    if (!INDIAN_DL_REGEX.test(targetDl) || !/^\d{4}-\d{2}-\d{2}$/.test(targetDob)) {
+      setError('Enter a valid Indian Driving Licence number and Date of Birth.');
+      return;
+    }
+
     const activeUser = user;
     if (!activeUser || !activeUser.emailVerified) {
       openAuthModal(
-        'Sign in with Google to create your tracked ₹' +
-          activePrice +
-          ' UPI verification order.',
+        `Sign in to create your tracked ₹${activePrice} Cashfree verification order.`,
         () => {
           void proceedToUnlockOrder();
         },
@@ -155,8 +296,8 @@ export function DrivingLicencePage() {
       const existing = await findDuplicateActiveOrder(
         activeUser.uid,
         'dl',
-        preview.licenceNumber,
-        dobInput,
+        targetDl,
+        targetDob,
       );
       if (existing) {
         navigate(`/payment/${existing.orderId}`);
@@ -165,8 +306,8 @@ export function DrivingLicencePage() {
 
       const validated = await validateNewOrder({
         serviceType: 'dl',
-        queryNumber: preview.licenceNumber,
-        dob: dobInput,
+        queryNumber: targetDl,
+        dob: targetDob,
         partnerId: isApprovedPartner ? partnerProfile?.partnerId : undefined,
       });
 
@@ -181,8 +322,8 @@ export function DrivingLicencePage() {
         userPhone: activeUser.phoneNumber || '',
         userEmail: activeUser.email || '',
         serviceType: 'dl',
-        queryNumber: preview.licenceNumber,
-        dob: dobInput,
+        queryNumber: targetDl,
+        dob: targetDob,
         amount: resolvedAmount,
         mode: validated.mode || 'production',
         accountRole: resolvedRole,
@@ -299,10 +440,14 @@ export function DrivingLicencePage() {
             <div className="md:col-span-3">
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || creatingOrder}
                 className="btn-press w-full py-3 px-5 text-sm font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap"
               >
-                {loading ? t.common.loading : t.dl.button}
+                {loading || creatingOrder
+                  ? t.common.loading
+                  : user && user.emailVerified && paymentRequiredLimit
+                    ? `Pay ₹${activePrice} & Download`
+                    : t.dl.button}
               </button>
             </div>
           </div>
@@ -311,18 +456,88 @@ export function DrivingLicencePage() {
             <span>
               Enter your Driving Licence number without spaces and select the Date of Birth printed on your licence.
             </span>
-            {/^\d{4}-\d{2}-\d{2}$/.test(dobInput) && (() => {
-              const [y, m, d] = dobInput.split('-');
-              const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-              const mLabel = monthNames[Number(m) - 1] || m;
-              return (
-                <span className="font-mono font-semibold text-royal-600 dark:text-blue-400">
-                  DOB sent: {d} {mLabel} {y} ({d}/{m}/{y})
+            <div className="flex flex-wrap items-center gap-3">
+              {quota && (
+                <span className="font-medium text-slate-600 dark:text-slate-300 tabular-nums">
+                  {quota.actorType === 'guest'
+                    ? `Free checks remaining: ${quota.guestRemaining} of ${quota.guestLimit}`
+                    : quota.userRemaining > 0
+                      ? `Account free check remaining: ${quota.userRemaining} of ${quota.userLimit}`
+                      : `Free check used · Full report: ₹${activePrice}`}
                 </span>
-              );
-            })()}
+              )}
+              {/^\d{4}-\d{2}-\d{2}$/.test(dobInput) && (() => {
+                const [y, m, d] = dobInput.split('-');
+                const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+                const mLabel = monthNames[Number(m) - 1] || m;
+                return (
+                  <span className="font-mono font-semibold text-royal-600 dark:text-blue-400">
+                    DOB sent: {d} {mLabel} {y} ({d}/{m}/{y})
+                  </span>
+                );
+              })()}
+            </div>
           </div>
         </form>
+
+        {guestLimitReached && !user && (
+          <div className="mt-5 p-5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 space-y-3">
+            <div className="flex items-start gap-2.5 text-sm text-amber-950 dark:text-amber-100">
+              <Lock className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">
+                  You have used your 2 free checks. Please log in or sign up to continue.
+                </p>
+                <p className="text-xs text-amber-900/90 dark:text-amber-200/90 mt-1">
+                  You have used your 2 free checks. Please log in or create an account to continue checking RC and Driving Licence details.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5 pl-6">
+              <button
+                type="button"
+                onClick={() => openAuthModal('You have used your 2 free checks. Please log in or create an account to continue checking RC and Driving Licence details.')}
+                className="btn-press px-4 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 rounded-lg transition-colors"
+              >
+                Login
+              </button>
+              <button
+                type="button"
+                onClick={() => openAuthModal('Create your VahanJankari account to continue checking RC and Driving Licence details.')}
+                className="btn-press px-4 py-2 text-xs font-semibold text-navy-950 dark:text-white bg-white dark:bg-slate-800 border border-amber-300 dark:border-slate-600 hover:bg-amber-100/60 dark:hover:bg-slate-700 rounded-lg transition-colors"
+              >
+                Create Account
+              </button>
+            </div>
+          </div>
+        )}
+
+        {paymentRequiredLimit && user && !preview && (
+          <div className="mt-5 p-5 rounded-xl bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900 space-y-3">
+            <div className="flex items-start gap-2.5 text-sm text-navy-950 dark:text-blue-100">
+              <ShieldAlert className="w-4 h-4 text-royal-600 dark:text-blue-400 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold">
+                  You have used your free check. Pay ₹{activePrice} to continue and download your full report.
+                </p>
+                <p className="text-xs text-slate-600 dark:text-slate-300 mt-1">
+                  Enter the Driving Licence number and Date of Birth above and proceed directly to secure Cashfree checkout. Your full PDF report unlocks automatically after payment confirmation.
+                </p>
+              </div>
+            </div>
+            <div className="pl-6">
+              <button
+                type="button"
+                disabled={creatingOrder || isSuspendedPartner}
+                onClick={() => void startDirectPaidOrder(dlInput || submittedDlNumber, dobInput || submittedDob)}
+                className="btn-press inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-royal-600 hover:bg-royal-700 disabled:opacity-60 rounded-lg transition-colors"
+              >
+                {creatingOrder ? 'Creating Order...' : `Pay ₹${activePrice} & Download Full Report`}
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
         {pendingNotice && (
           <div className="mt-5 p-4 rounded-lg bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-900 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
@@ -446,8 +661,9 @@ export function DrivingLicencePage() {
             <div className="p-3.5 rounded-lg bg-slate-50 dark:bg-slate-800/70 border border-hairline dark:border-slate-700 flex items-start gap-2.5 text-xs text-muted dark:text-slate-300 leading-relaxed">
               <ShieldAlert className="w-4 h-4 text-navy-900 dark:text-blue-400 shrink-0 mt-0.5" />
               <span>
-                Report unlocks only after manual UPI UTR verification by an administrator.
-                Independent third-party informational document.
+                Pay securely via Cashfree (UPI, QR Code, or other available methods). Report
+                unlocks automatically after server payment verification. Independent third-party
+                informational document.
               </span>
             </div>
 

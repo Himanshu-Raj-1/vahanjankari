@@ -197,19 +197,86 @@ function hashQuery(serviceType: 'vehicle' | 'dl', key: string): string {
   return crypto.createHash('sha256').update(`${serviceType}:${key}`).digest('hex').slice(0, 32);
 }
 
-function maskPersonName(name: string): string {
-  const cleaned = name.trim();
-  if (!cleaned || cleaned.toLowerCase() === 'not available') return 'Not Available';
-  return cleaned
-    .split(/\s+/)
-    .map((word) => (word.length <= 2 ? `${word[0] || '*'}*` : `${word[0]}${'*'.repeat(Math.min(word.length - 1, 5))}`))
-    .join(' ');
+const NEUTRAL_PLACEHOLDERS = new Set([
+  'not available',
+  'not applicable',
+  'none reported',
+  'none',
+  'n/a',
+]);
+
+export function maskKeepFirstLast(value: string): string {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned) return 'Not Available';
+  if (NEUTRAL_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+    return cleaned;
+  }
+  if (cleaned.length <= 1) return '*';
+  if (cleaned.length === 2) return `${cleaned[0]}*`;
+  return `${cleaned[0]}${'*'.repeat(cleaned.length - 2)}${cleaned[cleaned.length - 1]}`;
+}
+
+export function maskDateFully(value: string): string {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned || NEUTRAL_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+    return 'Not Available';
+  }
+  return '**/**/****';
+}
+
+export function maskYearFully(value: string): string {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned || NEUTRAL_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+    return 'Not Available';
+  }
+  return '****';
+}
+
+export function maskPhoneNumber(value: string): string {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned || NEUTRAL_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+    return 'Not Available';
+  }
+  const digits = cleaned.replace(/\D/g, '');
+  if (!digits) return maskKeepFirstLast(cleaned);
+  if (digits.length <= 4) return '*'.repeat(Math.max(digits.length, 6));
+  return `${'*'.repeat(Math.max(digits.length - 2, 6))}${digits.slice(-2)}`;
+}
+
+export function maskEmailAddress(value: string): string {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned || NEUTRAL_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+    return 'Not Available';
+  }
+  if (!cleaned.includes('@')) return maskKeepFirstLast(cleaned);
+  const first = cleaned[0] || '*';
+  return `${first}***@***.***`;
+}
+
+export function maskComplianceStatus(value: string): string {
+  const cleaned = String(value ?? '').trim();
+  if (!cleaned || NEUTRAL_PLACEHOLDERS.has(cleaned.toLowerCase())) {
+    return 'Not Available';
+  }
+  // Fully mask any embedded date patterns (DD/MM/YYYY, YYYY-MM-DD, DD-MMM-YYYY, 4-digit years)
+  const dateMasked = cleaned
+    .replace(/\b\d{4}[-/.]\d{1,2}[-/.]\d{1,2}\b/g, '**/**/****')
+    .replace(/\b\d{1,2}[-/.]\d{1,2}[-/.]\d{2,4}\b/g, '**/**/****')
+    .replace(/\b\d{1,2}[-\s][A-Za-z]{3,9}[-\s]\d{2,4}\b/g, '**/**/****')
+    .replace(/\b(19|20)\d{2}\b/g, '****');
+
+  if (dateMasked !== cleaned) {
+    // Mask text around dates as well so zero sensitive status details leak
+    return dateMasked
+      .split(/\s+/)
+      .map((tok) => (tok === '**/**/****' || tok === '****' ? tok : maskKeepFirstLast(tok)))
+      .join(' ');
+  }
+  return maskKeepFirstLast(cleaned);
 }
 
 function maskIdentifier(id: string): string {
-  if (!id || id.toLowerCase() === 'not available') return 'Not Available';
-  if (id.length <= 5) return '*****';
-  return `${id.slice(0, 4)}${'*'.repeat(Math.max(id.length - 7, 4))}${id.slice(-3)}`;
+  return maskKeepFirstLast(id);
 }
 
 export function sanitizeExternalPdfUrl(rawUrl: unknown): string {
@@ -679,20 +746,21 @@ async function postWay2Api(
 }
 
 export function buildVehiclePreview(full: VehicleFullRecord): VehiclePreviewRecord {
-  const yearMatch = /\b(19|20)\d{2}\b/.exec(full.registrationDate);
+  const hasRegDate =
+    Boolean(full.registrationDate) && !NEUTRAL_PLACEHOLDERS.has(full.registrationDate.trim().toLowerCase());
   return {
-    registrationNumber: full.registrationNumber,
-    registrationStatus: full.registrationStatus,
-    manufacturer: full.manufacturer,
-    model: full.model,
-    fuelType: full.fuelType,
-    vehicleClass: full.vehicleClass,
-    registrationYear: yearMatch ? yearMatch[0] : full.registrationDate.slice(0, 4) || 'Not Available',
-    rtoName: full.rtoName,
-    insuranceStatus: full.insuranceStatus,
-    pucStatus: full.pucStatus,
-    maskedOwnerName: maskPersonName(full.ownerName),
-    maskedChassis: maskIdentifier(full.chassisNumber),
+    registrationNumber: maskKeepFirstLast(full.registrationNumber),
+    registrationStatus: maskComplianceStatus(full.registrationStatus),
+    manufacturer: maskKeepFirstLast(full.manufacturer),
+    model: maskKeepFirstLast(full.model),
+    fuelType: maskKeepFirstLast(full.fuelType),
+    vehicleClass: maskKeepFirstLast(full.vehicleClass),
+    registrationYear: hasRegDate ? maskYearFully(full.registrationDate) : 'Not Available',
+    rtoName: maskKeepFirstLast(full.rtoName),
+    insuranceStatus: maskComplianceStatus(full.insuranceStatus),
+    pucStatus: maskComplianceStatus(full.pucStatus),
+    maskedOwnerName: maskKeepFirstLast(full.ownerName),
+    maskedChassis: maskKeepFirstLast(full.chassisNumber),
     hasOfficialPdf: Boolean(full.providerPdfUrl),
     lockedFields: [
       'Full Owner Name, Guardian Name & Ownership Serial',
@@ -709,13 +777,13 @@ export function buildVehiclePreview(full: VehicleFullRecord): VehiclePreviewReco
 
 export function buildDlPreview(full: DlFullRecord): DlPreviewRecord {
   return {
-    licenceNumber: full.licenceNumber,
-    status: full.status,
-    maskedHolderName: maskPersonName(full.holderName),
-    issuingRto: full.issuingRto,
-    issuingState: full.issuingState,
-    vehicleClasses: full.vehicleClasses,
-    validityStatus: full.status,
+    licenceNumber: maskKeepFirstLast(full.licenceNumber),
+    status: maskComplianceStatus(full.status),
+    maskedHolderName: maskKeepFirstLast(full.holderName),
+    issuingRto: maskKeepFirstLast(full.issuingRto),
+    issuingState: maskKeepFirstLast(full.issuingState),
+    vehicleClasses: maskKeepFirstLast(full.vehicleClasses),
+    validityStatus: maskComplianceStatus(full.status),
     hasOfficialPdf: Boolean(full.providerPdfUrl),
     lockedFields: [
       'Full Licence Holder Name & Father / Guardian Name',

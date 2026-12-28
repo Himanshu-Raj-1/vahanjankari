@@ -490,7 +490,7 @@ export function PaymentOrderPage() {
           </div>
           <h2 className="font-display text-xl font-bold text-ink dark:text-white">
             {unlockingReport
-              ? 'Cashfree Payment Verified — Unlocking Your Report & PDF...'
+              ? 'Payment successful! Your report is being generated.'
               : 'Cashfree Payment Verified — Ready to Unlock Report'}
           </h2>
           <p className="text-sm text-muted dark:text-slate-300 leading-relaxed">
@@ -620,7 +620,7 @@ export function PaymentOrderPage() {
                 <CheckCircle2 className="w-6 h-6 text-emerald-700 dark:text-emerald-400 shrink-0 mt-0.5" />
                 <div>
                   <h2 className="text-base font-bold text-emerald-950 dark:text-emerald-200">
-                    {t.payment.approvedTitle}
+                    Your report is ready. Download your PDF.
                   </h2>
                   <p className="text-xs text-emerald-800 dark:text-emerald-300 mt-1">
                     {report.source === 'cashfree_pg'
