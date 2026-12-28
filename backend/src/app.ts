@@ -223,6 +223,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
     }),
   );
 
+  // Permanent server-side redirects for About/Contact aliases so crawlers consolidate to canonical URLs
+  app.get(['/about', '/about-us'], (_req, res) => {
+    res.redirect(301, '/legal/about');
+  });
+  app.get(['/contact', '/contact-us'], (_req, res) => {
+    res.redirect(301, '/legal/contact');
+  });
+
   // Mount modular API routers
   app.use('/api', verificationRouter);
   app.use('/api', paymentRouter);

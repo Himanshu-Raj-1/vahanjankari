@@ -878,4 +878,69 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
   });
+
+  it('serves /legal/about and /legal/contact with indexable SSR SEO and 301-redirects alias routes', async () => {
+    const os = await import('os');
+    const fs = await import('fs');
+    const path = await import('path');
+    const rootIndexHtml = fs.readFileSync(path.resolve(process.cwd(), 'index.html'), 'utf8');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vj-about-contact-'));
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'index.html'), rootIndexHtml, 'utf8');
+      const prodApp = createApp({ staticDir: tmpDir });
+
+      // Canonical pages return HTTP 200, indexable SSR metadata, self-canonical, and JSON-LD
+      for (const item of [
+        {
+          route: '/legal/about',
+          title: 'About Us | VahanJankari India',
+        },
+        {
+          route: '/legal/contact',
+          title: 'Contact Us &amp; Grievance Officer | VahanJankari',
+        },
+      ]) {
+        const res = await request(prodApp).get(item.route);
+        expect(res.status).toBe(200);
+        expect(res.headers['x-robots-tag']).toBeUndefined();
+        expect(res.text).toContain(`<title>${item.title}</title>`);
+        expect(res.text).toContain(
+          '<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />',
+        );
+        expect(res.text).toContain(`<link rel="canonical" href="https://vahanjankari.com${item.route}" />`);
+        expect(res.text).toContain(`<meta property="og:url" content="https://vahanjankari.com${item.route}" />`);
+        expect(res.text).toContain('"@type":"WebPage"');
+        expect(res.text).toContain('"@type":"BreadcrumbList"');
+        expect(res.text).not.toMatch(/noindex/i);
+      }
+
+      // Alias routes permanently redirect (HTTP 301) instead of returning soft-404 HTTP 200
+      for (const [alias, target] of [
+        ['/about', '/legal/about'],
+        ['/about-us', '/legal/about'],
+        ['/contact', '/legal/contact'],
+        ['/contact-us', '/legal/contact'],
+      ]) {
+        const res = await request(prodApp).get(alias).redirects(0);
+        expect(res.status).toBe(301);
+        expect(res.headers.location).toBe(target);
+      }
+
+      // Both URLs present in sitemap.xml
+      const sitemapRes = await request(prodApp).get('/sitemap.xml');
+      expect(sitemapRes.status).toBe(200);
+      expect(sitemapRes.text).toContain('<loc>https://vahanjankari.com/legal/about</loc>');
+      expect(sitemapRes.text).toContain('<loc>https://vahanjankari.com/legal/contact</loc>');
+
+      // Footer contains crawlable internal links
+      const footerSource = fs.readFileSync(
+        path.resolve(process.cwd(), 'src/components/LayoutChrome.tsx'),
+        'utf8',
+      );
+      expect(footerSource).toContain('to="/legal/about"');
+      expect(footerSource).toContain('to="/legal/contact"');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 });
