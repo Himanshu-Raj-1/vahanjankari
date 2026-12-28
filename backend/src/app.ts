@@ -181,9 +181,29 @@ export function createApp(options: CreateAppOptions = {}): Express {
         );
       });
 
+      const isHomePageEntry = (rawPath: string, pageKey?: string) => {
+        if (pageKey === 'home') return true;
+        const clean = (rawPath || '/').split('?')[0].split('#')[0].trim();
+        const unprefixed = clean.replace(/^\/+(?=https?:\/\/)/i, '');
+        if (/^https?:\/\//i.test(unprefixed)) {
+          try {
+            const parsed = new URL(unprefixed);
+            return (
+              !parsed.pathname ||
+              parsed.pathname === '/' ||
+              /^\/+https?:\/\//i.test(parsed.pathname)
+            );
+          } catch {
+            return false;
+          }
+        }
+        return normalizeSeoPath(clean) === '/';
+      };
+
       for (const p of indexablePages) {
+        const isHome = isHomePageEntry(p.path, p.pageKey);
         const norm = normalizeSeoPath(p.canonicalPath || p.path);
-        const loc = norm === '/' ? `${canonicalOrigin}/` : `${canonicalOrigin}${norm}`;
+        const loc = isHome || norm === '/' ? `${canonicalOrigin}/` : `${canonicalOrigin}${norm}`;
         const lastmod = p.updatedAt ? String(p.updatedAt).slice(0, 10) : todayIso;
         pushUrl(loc, lastmod, p.changefreq || 'weekly', p.priority || '0.7');
       }

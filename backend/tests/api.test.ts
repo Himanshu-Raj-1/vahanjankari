@@ -702,12 +702,23 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     expect(sitemapRes.text).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
     expect(sitemapRes.text).toContain('</urlset>');
     const locs = Array.from(sitemapRes.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
-    // Zero duplicates
-    expect(new Set(locs).size).toBe(locs.length);
-    // All URLs use canonical https://vahanjankari.com
+    // Exactly 28 valid, unique URLs
+    expect(locs.length).toBe(28);
+    expect(new Set(locs).size).toBe(28);
+    // Strict XML tag balance & URL validation
+    expect((sitemapRes.text.match(/<url>/g) || []).length).toBe(28);
+    expect((sitemapRes.text.match(/<\/url>/g) || []).length).toBe(28);
+    expect((sitemapRes.text.match(/<lastmod>/g) || []).length).toBe(28);
+    expect((sitemapRes.text.match(/<changefreq>/g) || []).length).toBe(28);
+    expect((sitemapRes.text.match(/<priority>/g) || []).length).toBe(28);
+    // All URLs parse cleanly, use canonical https://vahanjankari.com origin, and have no double protocol or malformed path
     for (const loc of locs) {
-      expect(loc.startsWith('https://vahanjankari.com/')).toBe(true);
+      const parsed = new URL(loc);
+      expect(parsed.origin).toBe('https://vahanjankari.com');
+      expect((loc.match(/https?:\/\//gi) || []).length).toBe(1);
+      expect(parsed.pathname).not.toContain('//');
     }
+    expect(sitemapRes.text).not.toContain('https://vahanjankari.com/https://vahanjankari.com');
     // Core public routes + required legal & blog articles present
     expect(locs).toContain('https://vahanjankari.com/');
     expect(locs).toContain('https://vahanjankari.com/vehicle-check');
@@ -802,6 +813,49 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
       }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('normalizes malformed homepage canonical URLs in sitemap.xml to https://vahanjankari.com/ without changing the other 27 URLs', async () => {
+    const { vi } = await import('vitest');
+    const portalRepo = await import('../src/repositories/portalRepository.js');
+    const { DEFAULT_SEO_PAGES } = await import('../../shared/seoConfig.js');
+    const app = createApp();
+
+    const baselineRes = await request(app).get('/sitemap.xml');
+    expect(baselineRes.status).toBe(200);
+    const baselineLocs = Array.from(baselineRes.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
+    expect(baselineLocs.length).toBe(28);
+    expect(baselineLocs[0]).toBe('https://vahanjankari.com/');
+
+    const malformedCases = [
+      { path: '/', canonicalPath: 'https://vahanjankari.com' },
+      { path: '/', canonicalPath: 'https://vahanjankari.com/' },
+      { path: '/', canonicalPath: '/https://vahanjankari.com' },
+      { path: 'https://vahanjankari.com/', canonicalPath: 'https://vahanjankari.com/' },
+      { path: 'https://vahanjankari.com/https://vahanjankari.com', canonicalPath: 'https://vahanjankari.com/https://vahanjankari.com' },
+    ];
+
+    for (const tc of malformedCases) {
+      const basePages = Object.fromEntries(DEFAULT_SEO_PAGES.map((p) => [p.pageKey, { ...p }]));
+      basePages.home = { ...basePages.home, path: tc.path, canonicalPath: tc.canonicalPath };
+      const spy = vi.spyOn(portalRepo, 'getSeoPagesRepo').mockResolvedValueOnce(basePages);
+      try {
+        const res = await request(app).get('/sitemap.xml');
+        expect(res.status).toBe(200);
+        expect(res.text).not.toContain('https://vahanjankari.com/https://vahanjankari.com');
+        const locs = Array.from(res.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
+        expect(locs.length).toBe(28);
+        expect(new Set(locs).size).toBe(28);
+        expect(locs).toEqual(baselineLocs);
+        // Preserve homepage changefreq and priority
+        const firstUrlBlock = res.text.match(/<url>[\s\S]*?<\/url>/)?.[0] || '';
+        expect(firstUrlBlock).toContain('<loc>https://vahanjankari.com/</loc>');
+        expect(firstUrlBlock).toContain('<changefreq>daily</changefreq>');
+        expect(firstUrlBlock).toContain('<priority>1.0</priority>');
+      } finally {
+        spy.mockRestore();
+      }
     }
   });
 });
