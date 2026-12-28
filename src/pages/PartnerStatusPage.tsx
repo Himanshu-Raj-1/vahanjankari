@@ -33,6 +33,7 @@ import {
 } from '../lib/apiClient';
 import { AuthorizedDocCard } from '../components/AuthorizedDocViewer';
 import { CashfreeCheckoutCard } from '../components/CashfreeCheckoutCard';
+import { SeoHead } from '../components/SeoHead';
 
 const STATUS_META: Record<
   PartnerApplicationStatus,
@@ -247,9 +248,19 @@ export function PartnerStatusPage() {
     }
   }
 
+  const seoHead = (
+    <SeoHead
+      title="Partner Application Status | VahanJankari"
+      description="Track your VahanJankari Used Car Dealer Partner application status."
+      canonicalPath="/partner/status"
+      noindex
+    />
+  );
+
   if (!authReady || partnerLoading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center bg-[#F8FAFC] dark:bg-slate-950">
+        {seoHead}
         <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
       </div>
     );
@@ -258,6 +269,7 @@ export function PartnerStatusPage() {
   if (!user) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-14 px-4">
+        {seoHead}
         <div className="mx-auto max-w-md rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
           <Building2 className="mx-auto h-11 w-11 text-[#142B4A] dark:text-[#2563EB]" />
           <h1 className="mt-4 text-xl font-bold text-[#142B4A] dark:text-white">
@@ -288,6 +300,7 @@ export function PartnerStatusPage() {
   if (!partnerApplication) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-14 px-4">
+        {seoHead}
         <div className="mx-auto max-w-md rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
           <Clock className="mx-auto h-11 w-11 text-[#64748B]" />
           <h1 className="mt-4 text-xl font-bold text-[#142B4A] dark:text-white">
@@ -318,6 +331,7 @@ export function PartnerStatusPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-10 px-4 sm:px-6">
+      {seoHead}
       <div className="mx-auto max-w-4xl space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

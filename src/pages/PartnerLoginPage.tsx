@@ -24,6 +24,7 @@ import {
 import { resolvePartnerLoginEmailApi } from '../lib/apiClient';
 import { getPartnerApplication, getPartnerProfile } from '../lib/partnerFirestoreService';
 import { usePortal } from '../context/PortalContext';
+import { SeoHead } from '../components/SeoHead';
 
 export function PartnerLoginPage() {
   const navigate = useNavigate();
@@ -145,6 +146,12 @@ export function PartnerLoginPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-12 px-4 sm:px-6">
+      <SeoHead
+        title="Partner Login | VahanJankari"
+        description="Sign in to your VahanJankari Used Car Dealer Partner account."
+        canonicalPath="/partner/login"
+        noindex
+      />
       <div className="mx-auto max-w-md">
         <div className="mb-6 text-center">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-[#142B4A] text-white dark:bg-[#2563EB]">

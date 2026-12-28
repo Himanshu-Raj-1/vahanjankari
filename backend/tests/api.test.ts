@@ -676,15 +676,31 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     const app = createApp();
     const robotsRes = await request(app).get('/robots.txt');
     expect(robotsRes.status).toBe(200);
+    expect(robotsRes.headers['content-type']).toContain('text/plain');
+    expect(robotsRes.text).toContain('Allow: /');
+    expect(robotsRes.text).toContain('Allow: /blog/');
+    expect(robotsRes.text).toContain('Allow: /legal/');
+    expect(robotsRes.text).toContain('Allow: /partners');
+    expect(robotsRes.text).toContain('Allow: /partner/terms');
+    expect(robotsRes.text).toContain('Allow: /partner/privacy');
+    // Private workspace & backend paths remain disallowed
     expect(robotsRes.text).toContain('Disallow: /admin');
     expect(robotsRes.text).toContain('Disallow: /dashboard');
     expect(robotsRes.text).toContain('Disallow: /payment');
     expect(robotsRes.text).toContain('Disallow: /partner/dashboard');
     expect(robotsRes.text).toContain('Disallow: /api/');
+    // Login/status/register must be crawlable so Googlebot honors their noindex directives
+    expect(robotsRes.text).not.toContain('Disallow: /partner/login');
+    expect(robotsRes.text).not.toContain('Disallow: /partner/status');
+    expect(robotsRes.text).not.toContain('Disallow: /partner/register');
     expect(robotsRes.text).toContain('Sitemap: https://vahanjankari.com/sitemap.xml');
 
     const sitemapRes = await request(app).get('/sitemap.xml');
     expect(sitemapRes.status).toBe(200);
+    expect(sitemapRes.headers['content-type']).toContain('application/xml');
+    expect(sitemapRes.text).toContain('<?xml version="1.0" encoding="UTF-8"?>');
+    expect(sitemapRes.text).toContain('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">');
+    expect(sitemapRes.text).toContain('</urlset>');
     const locs = Array.from(sitemapRes.text.matchAll(/<loc>([^<]+)<\/loc>/g)).map((m) => m[1]);
     // Zero duplicates
     expect(new Set(locs).size).toBe(locs.length);
@@ -692,7 +708,7 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     for (const loc of locs) {
       expect(loc.startsWith('https://vahanjankari.com/')).toBe(true);
     }
-    // Core public routes + 8 blog articles present
+    // Core public routes + required legal & blog articles present
     expect(locs).toContain('https://vahanjankari.com/');
     expect(locs).toContain('https://vahanjankari.com/vehicle-check');
     expect(locs).toContain('https://vahanjankari.com/driving-licence');
@@ -703,14 +719,28 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
     expect(locs).toContain('https://vahanjankari.com/rc-status-check-guide');
     expect(locs).toContain('https://vahanjankari.com/dl-status-check-guide');
     expect(locs).toContain('https://vahanjankari.com/vehicle-registration-information');
+    expect(locs).toContain('https://vahanjankari.com/legal/privacy');
+    expect(locs).toContain('https://vahanjankari.com/legal/refund');
+    expect(locs).toContain('https://vahanjankari.com/partner/terms');
+    expect(locs).toContain('https://vahanjankari.com/partner/privacy');
     expect(locs).toContain('https://vahanjankari.com/blog');
+    expect(locs).toContain('https://vahanjankari.com/blog/how-to-check-vehicle-registration-status-india');
     expect(locs).toContain('https://vahanjankari.com/blog/how-to-download-rc-online-india');
+    expect(locs).toContain('https://vahanjankari.com/blog/how-to-verify-rc-before-buying-used-car-india');
+    expect(locs).toContain('https://vahanjankari.com/blog/check-driving-licence-validity-cov-classes-india');
     expect(locs).toContain('https://vahanjankari.com/blog/difference-between-rc-and-driving-licence-india');
     // Private routes never included in sitemap
     expect(sitemapRes.text).not.toContain('/admin');
     expect(sitemapRes.text).not.toContain('/dashboard');
     expect(sitemapRes.text).not.toContain('/payment');
     expect(sitemapRes.text).not.toContain('/partner/dashboard');
+    expect(sitemapRes.text).not.toContain('/partner/login');
+    expect(sitemapRes.text).not.toContain('/partner/status');
+    expect(sitemapRes.text).not.toContain('/partner/register');
+
+    // /api/* emits X-Robots-Tag: noindex, nofollow
+    const healthRes = await request(app).get('/api/health');
+    expect(healthRes.headers['x-robots-tag']).toBe('noindex, nofollow');
 
     // Verify SSR HTML SEO injection on public, blog, and private routes
     const { injectSeoIntoHtml } = await import('../src/utils/seoRenderer.js');
@@ -737,5 +767,41 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
 
     const paymentHtml = await injectSeoIntoHtml(rootIndexHtml, '/payment/VJ-ORD-123');
     expect(paymentHtml).toContain('<meta name="robots" content="noindex, nofollow, noarchive" />');
+
+    // Verify live Express SPA handler emits matching X-Robots-Tag + canonical HTML
+    const os = await import('os');
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vj-seo-static-'));
+    try {
+      fs.writeFileSync(path.join(tmpDir, 'index.html'), rootIndexHtml, 'utf8');
+      const ssrApp = createApp({ staticDir: tmpDir });
+
+      for (const noindexPath of ['/partner/login', '/partner/status', '/partner/register']) {
+        const res = await request(ssrApp).get(noindexPath);
+        expect(res.status).toBe(200);
+        expect(res.headers['x-robots-tag']).toBe('noindex, nofollow, noarchive');
+        expect(res.text).toContain('<meta name="robots" content="noindex, nofollow, noarchive" />');
+      }
+
+      const publicPaths = [
+        '/blog/how-to-check-vehicle-registration-status-india',
+        '/blog/how-to-download-rc-online-india',
+        '/blog/how-to-verify-rc-before-buying-used-car-india',
+        '/blog/check-driving-licence-validity-cov-classes-india',
+        '/blog/difference-between-rc-and-driving-licence-india',
+        '/legal/privacy',
+        '/legal/refund',
+        '/partner/terms',
+        '/partner/privacy',
+      ];
+      for (const pubPath of publicPaths) {
+        const res = await request(ssrApp).get(pubPath);
+        expect(res.status).toBe(200);
+        expect(res.headers['x-robots-tag']).toBeUndefined();
+        expect(res.text).toContain('<meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />');
+        expect(res.text).toContain(`<link rel="canonical" href="https://vahanjankari.com${pubPath}" />`);
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

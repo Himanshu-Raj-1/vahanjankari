@@ -268,18 +268,26 @@ export function renderSeoHeadBlock(seo: ResolvedServerSeo): string {
   return lines.join('\n');
 }
 
-export async function injectSeoIntoHtml(htmlTemplate: string, requestPath: string): Promise<string> {
+export async function injectSeoIntoHtmlWithMeta(
+  htmlTemplate: string,
+  requestPath: string,
+): Promise<{ html: string; seo: ResolvedServerSeo }> {
+  const seo = await resolveSeoForPath(requestPath);
   const startIdx = htmlTemplate.indexOf(SEO_START_MARKER);
   const endIdx = htmlTemplate.indexOf(SEO_END_MARKER);
   if (startIdx === -1 || endIdx === -1 || endIdx < startIdx) {
-    return htmlTemplate;
+    return { html: htmlTemplate, seo };
   }
 
-  const seo = await resolveSeoForPath(requestPath);
   const headBlock = renderSeoHeadBlock(seo);
-  return (
+  const html =
     htmlTemplate.slice(0, startIdx) +
     headBlock +
-    htmlTemplate.slice(endIdx + SEO_END_MARKER.length)
-  );
+    htmlTemplate.slice(endIdx + SEO_END_MARKER.length);
+  return { html, seo };
+}
+
+export async function injectSeoIntoHtml(htmlTemplate: string, requestPath: string): Promise<string> {
+  const { html } = await injectSeoIntoHtmlWithMeta(htmlTemplate, requestPath);
+  return html;
 }

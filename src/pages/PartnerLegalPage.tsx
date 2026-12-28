@@ -1,20 +1,50 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowLeft, FileText, ShieldCheck } from 'lucide-react';
 import { usePortal } from '../context/PortalContext';
+import { SeoHead } from '../components/SeoHead';
+import {
+  buildBreadcrumbSchema,
+  buildWebPageSchema,
+  getCanonicalOrigin,
+} from '../../shared/seoConfig';
 
 interface PartnerLegalPageProps {
   type: 'terms' | 'privacy';
 }
 
 export function PartnerLegalPage({ type }: PartnerLegalPageProps) {
-  const { portalSettings } = usePortal();
+  const { portalSettings, seoSettings } = usePortal();
   const regFee = portalSettings.partnerRegistrationFee ?? 255;
   const partnerPrice = portalSettings.partnerReportPrice ?? 20;
   const normalPrice = portalSettings.reportPrice ?? 40;
 
+  const pagePath = type === 'terms' ? '/partner/terms' : '/partner/privacy';
+  const pageTitle = type === 'terms' ? 'Partner Terms & Conditions' : 'Partner Privacy Policy';
+  const jsonLd = useMemo(() => {
+    const origin = getCanonicalOrigin(seoSettings.siteUrlOverride);
+    return [
+      buildWebPageSchema(origin, {
+        path: pagePath,
+        title: `${pageTitle} | VahanJankari`,
+        description: `${pageTitle} for the VahanJankari Used Car Dealer Partner Program.`,
+      }),
+      buildBreadcrumbSchema(origin, [
+        { name: 'Home', path: '/' },
+        { name: 'Partner Program', path: '/partners' },
+        { name: pageTitle, path: pagePath },
+      ]),
+    ];
+  }, [pagePath, pageTitle, seoSettings.siteUrlOverride]);
+
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-10">
+      <SeoHead
+        pageKey={type === 'terms' ? 'partner-terms' : 'partner-privacy'}
+        canonicalPath={pagePath}
+        noindex={false}
+        jsonLd={jsonLd}
+      />
       <div className="mx-auto max-w-4xl px-4 sm:px-6">
         <div className="mb-6 flex items-center justify-between gap-4">
           <Link

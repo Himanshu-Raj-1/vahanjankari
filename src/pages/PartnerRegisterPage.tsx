@@ -41,6 +41,7 @@ import {
   type CashfreeTransactionDto,
 } from '../lib/apiClient';
 import { CashfreeCheckoutCard } from '../components/CashfreeCheckoutCard';
+import { SeoHead } from '../components/SeoHead';
 
 const INDIAN_STATES = [
   'Andhra Pradesh',
@@ -475,10 +476,20 @@ export function PartnerRegisterPage() {
     }
   }
 
+  const seoHead = (
+    <SeoHead
+      title="Partner Registration | VahanJankari"
+      description="Register for the VahanJankari Used Car Dealer Partner Program."
+      canonicalPath="/partner/register"
+      noindex
+    />
+  );
+
   // Already approved partner guard
   if (partnerProfile?.accountStatus === 'active' && partnerProfile.applicationStatus === 'approved') {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-14 px-4">
+        {seoHead}
         <div className="mx-auto max-w-lg rounded-xl border border-emerald-200 dark:border-emerald-900/50 bg-white dark:bg-slate-900 p-8 text-center">
           <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-600" />
           <h1 className="mt-4 text-xl font-bold text-[#142B4A] dark:text-white">
@@ -508,6 +519,7 @@ export function PartnerRegisterPage() {
   ) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-14 px-4">
+        {seoHead}
         <div className="mx-auto max-w-lg rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
           <Building2 className="mx-auto h-11 w-11 text-[#2563EB]" />
           <h1 className="mt-4 text-xl font-bold text-[#142B4A] dark:text-white">
@@ -538,6 +550,7 @@ export function PartnerRegisterPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950 py-10 px-4 sm:px-6">
+      {seoHead}
       <div className="mx-auto max-w-3xl">
         {/* Header */}
         <div className="mb-6 flex flex-wrap items-center justify-between gap-3">

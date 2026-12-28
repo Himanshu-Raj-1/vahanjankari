@@ -17,7 +17,7 @@ import { paymentRouter } from './routes/paymentRoutes.js';
 import { portalRouter } from './routes/portalRoutes.js';
 import { verificationRouter } from './routes/verificationRoutes.js';
 import { asyncHandler, globalErrorHandler } from './utils/errors.js';
-import { injectSeoIntoHtml } from './utils/seoRenderer.js';
+import { injectSeoIntoHtmlWithMeta } from './utils/seoRenderer.js';
 import {
   DEFAULT_SEO_GLOBAL_SETTINGS,
   getCanonicalOrigin,
@@ -34,8 +34,9 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
   applySecurityMiddleware(app);
 
-  // Apply general rate limiter to /api except webhook ingestion
+  // Prevent indexing of API endpoints and apply general rate limiter (except webhook ingestion)
   app.use('/api', (req, res, next) => {
+    res.setHeader('X-Robots-Tag', 'noindex, nofollow');
     if (req.path === '/webhooks/cashfree') return next();
     return generalApiLimiter(req, res, next);
   });
@@ -101,7 +102,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
     res.send(renderSwaggerUiHtml());
   });
 
-  // SEO robots.txt (canonical https://vahanjankari.com + strict private/account/payment disallow)
+  // SEO robots.txt: explicitly allow public content & guides; let noindex partner auth/status pages be crawled to honor noindex directives
   app.get(
     '/robots.txt',
     asyncHandler(async (_req, res) => {
@@ -110,6 +111,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
       const lines = [
         'User-agent: *',
         'Allow: /',
+        'Allow: /blog/',
+        'Allow: /legal/',
+        'Allow: /partners',
+        'Allow: /partner/terms',
+        'Allow: /partner/privacy',
         'Disallow: /admin',
         'Disallow: /dashboard',
         'Disallow: /payment',
@@ -117,7 +123,6 @@ export function createApp(options: CreateAppOptions = {}): Express {
         'Disallow: /auth/',
         'Disallow: /login',
         'Disallow: /partner/dashboard',
-        'Disallow: /partner/status',
         'Disallow: /partner/rc',
         'Disallow: /partner/dl',
         'Disallow: /partner/downloads',
@@ -125,8 +130,6 @@ export function createApp(options: CreateAppOptions = {}): Express {
         'Disallow: /partner/profile',
         'Disallow: /partner/notifications',
         'Disallow: /partner/support',
-        'Disallow: /partner/login',
-        'Disallow: /partner/register',
         'Disallow: /api/',
         '',
         `Sitemap: ${canonicalOrigin}/sitemap.xml`,
@@ -148,6 +151,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
       ]);
       const canonicalOrigin = getCanonicalOrigin(seoSettings.siteUrlOverride);
       const todayIso = new Date().toISOString().slice(0, 10);
+      const escapeXml = (val: string) =>
+        String(val || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&apos;');
 
       const seenLocs = new Set<string>();
       const urlEntries: string[] = [];
@@ -156,7 +166,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
         if (seenLocs.has(loc)) return;
         seenLocs.add(loc);
         urlEntries.push(
-          `  <url>\n    <loc>${loc}</loc>\n    <lastmod>${lastmod}</lastmod>\n    <changefreq>${changefreq}</changefreq>\n    <priority>${priority}</priority>\n  </url>`,
+          `  <url>\n    <loc>${escapeXml(loc)}</loc>\n    <lastmod>${escapeXml(lastmod)}</lastmod>\n    <changefreq>${escapeXml(changefreq)}</changefreq>\n    <priority>${escapeXml(priority)}</priority>\n  </url>`,
         );
       };
 
@@ -250,9 +260,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
             cachedIndexHtml ||
             (fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : '');
           if (template) {
-            const rendered = await injectSeoIntoHtml(template, req.path);
+            const { html: rendered, seo } = await injectSeoIntoHtmlWithMeta(template, req.path);
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
+            if (isPrivateRoute(req.path) || /\bnoindex\b/i.test(seo.robots)) {
+              res.setHeader('X-Robots-Tag', seo.robots);
+            }
             res.send(rendered);
             return;
           }

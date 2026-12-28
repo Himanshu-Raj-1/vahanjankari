@@ -44,6 +44,7 @@ import {
   PartnerRcServiceView,
   PartnerSupportView,
 } from '../components/PartnerPanelSubViews';
+import { SeoHead } from '../components/SeoHead';
 
 export type PartnerTab =
   | 'dashboard'
@@ -145,10 +146,20 @@ export function PartnerPanelPage() {
     [notifications],
   );
 
+  const seoHead = (
+    <SeoHead
+      title="Partner Panel | VahanJankari"
+      description="Private VahanJankari Dealer Partner dashboard."
+      canonicalPath={location.pathname}
+      noindex
+    />
+  );
+
   // Access Control Guard (Module 18 Cases 1–8)
   if (!authReady || partnerLoading) {
     return (
       <div className="flex min-h-[65vh] items-center justify-center bg-[#F8FAFC] dark:bg-slate-950">
+        {seoHead}
         <Loader2 className="h-7 w-7 animate-spin text-[#2563EB]" />
       </div>
     );
@@ -158,6 +169,7 @@ export function PartnerPanelPage() {
   if (!user) {
     return (
       <div className="min-h-[70vh] bg-[#F8FAFC] dark:bg-slate-950 py-16 px-4">
+        {seoHead}
         <div className="mx-auto max-w-md rounded-xl border border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center">
           <Building2 className="mx-auto h-11 w-11 text-[#142B4A] dark:text-[#2563EB]" />
           <h1 className="mt-4 text-xl font-bold text-[#142B4A] dark:text-white">
@@ -189,6 +201,7 @@ export function PartnerPanelPage() {
   if (!partnerProfile || (!isApprovedPartner && !isSuspendedPartner)) {
     return (
       <div className="min-h-[70vh] bg-[#F8FAFC] dark:bg-slate-950 py-16 px-4">
+        {seoHead}
         <div className="mx-auto max-w-lg rounded-xl border border-amber-200 dark:border-amber-900/50 bg-white dark:bg-slate-900 p-8 text-center space-y-4">
           <AlertTriangle className="mx-auto h-11 w-11 text-amber-600" />
           <h1 className="text-xl font-extrabold text-[#142B4A] dark:text-white">
@@ -260,6 +273,7 @@ export function PartnerPanelPage() {
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] dark:bg-slate-950">
+      {seoHead}
       <div className="mx-auto flex max-w-7xl flex-col lg:flex-row">
         {/* Mobile Top Bar */}
         <div className="flex items-center justify-between border-b border-[#E2E8F0] dark:border-slate-800 bg-white dark:bg-slate-900 px-4 py-3 lg:hidden">
