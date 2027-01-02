@@ -453,4 +453,69 @@ describe('Complete Masking & Shared Free Check Limit Suite', () => {
     expect(userSucceeded.length).toBe(1);
     expect(userBlocked.length).toBe(2);
   });
+
+  it('auto-ensures or gracefully falls back when guest_check_quotas table is missing in PostgreSQL', async () => {
+    const { vi } = await import('vitest');
+    const dbClient = await import('../src/database/client.js');
+
+    const missingErr = new Error(
+      'Failed query: select "successful_checks" from "guest_check_quotas" where "guest_check_quotas"."guest_id_hash" = $1 limit $2',
+    );
+    (missingErr as Error & { cause?: { code: string; message: string } }).cause = {
+      code: '42P01',
+      message: 'relation "guest_check_quotas" does not exist',
+    };
+
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: async () => {
+              throw missingErr;
+            },
+            orderBy: () => ({
+              limit: async () => {
+                throw missingErr;
+              },
+            }),
+          }),
+        }),
+      }),
+      transaction: async () => {
+        throw missingErr;
+      },
+    };
+
+    const fakeSql = (async () => []) as unknown as ReturnType<typeof dbClient.getSqlClient>;
+    const dbSpy = vi.spyOn(dbClient, 'getDb').mockReturnValue(fakeDb as never);
+    const sqlSpy = vi.spyOn(dbClient, 'getSqlClient').mockReturnValue(fakeSql);
+
+    try {
+      const app = createApp();
+      setWay2ApiFetchForTesting(async () => makeDlSuccessResponse('BR0120200012345'));
+
+      // GET /api/check-quota must return 200 (never 500)
+      const qRes = await request(app)
+        .get('/api/check-quota')
+        .set('X-Forwarded-For', '10.66.0.1')
+        .set('User-Agent', 'MissingTableTest/1');
+      expect(qRes.status).toBe(200);
+      expect(qRes.body.guestUsed).toBe(0);
+      expect(qRes.body.guestRemaining).toBe(2);
+
+      // POST /api/dl/search must return 200 and still track quota cleanly in memory
+      const dlRes = await request(app)
+        .post('/api/dl/search')
+        .set('X-Forwarded-For', '10.66.0.1')
+        .set('User-Agent', 'MissingTableTest/1')
+        .send({ licenceNumber: 'BR0120200012345', dob: '1995-08-15' });
+      expect(dlRes.status).toBe(200);
+      expect(dlRes.body.found).toBe(true);
+      expect(dlRes.body.quota.guestUsed).toBe(1);
+      expect(dlRes.body.quota.guestRemaining).toBe(1);
+    } finally {
+      dbSpy.mockRestore();
+      sqlSpy.mockRestore();
+    }
+  });
 });

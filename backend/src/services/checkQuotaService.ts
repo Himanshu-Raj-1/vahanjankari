@@ -1,7 +1,7 @@
 import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
-import { getDb } from '../database/client.js';
+import { getDb, getSqlClient } from '../database/client.js';
 import { freeCheckEvents, guestCheckQuotas, userFreeCheckUsage } from '../database/schema.js';
 import type { AuthenticatedUser } from '../middleware/auth.js';
 import { ensureProfileRecord, resolveServerPricingForUser } from '../repositories/portalRepository.js';
@@ -60,11 +60,134 @@ const memGuestByFingerprint = new Map<string, MemGuestQuota>();
 const memUserById = new Map<string, MemUserQuota>();
 const memEventKeys = new Set<string>();
 
+const SCHEMA_RETRY_COOLDOWN_MS = 60_000;
+let schemaEnsured = false;
+let schemaUnavailableUntil = 0;
+let schemaEnsurePromise: Promise<boolean> | null = null;
+
+function isMissingQuotaSchemaError(err: unknown): boolean {
+  const e = err as
+    | { code?: string; message?: string; cause?: { code?: string; message?: string } }
+    | null;
+  const code = e?.code || e?.cause?.code || '';
+  const msg = `${e?.message || ''} ${e?.cause?.message || ''}`;
+  if (code === '42P01' || code === '42703') return true;
+  return /relation .* does not exist|column .* does not exist/i.test(msg) &&
+    /guest_check_quotas|user_free_check_usage|free_check_events/i.test(msg) ||
+    (/failed query:/i.test(msg) && /guest_check_quotas|user_free_check_usage|free_check_events/i.test(msg));
+}
+
+function markQuotaSchemaUnavailable(context: string, err: unknown): void {
+  schemaEnsured = false;
+  schemaUnavailableUntil = Date.now() + SCHEMA_RETRY_COOLDOWN_MS;
+  logger.warn('Free-check quota DB schema unavailable; using in-memory fallback temporarily', {
+    context,
+    message: err instanceof Error ? err.message : String(err),
+  });
+}
+
+export async function ensureCheckQuotaSchema(): Promise<boolean> {
+  const sqlClient = getSqlClient();
+  if (!sqlClient) return false;
+  if (schemaEnsured) return true;
+  if (Date.now() < schemaUnavailableUntil) return false;
+  if (schemaEnsurePromise) return schemaEnsurePromise;
+
+  schemaEnsurePromise = (async () => {
+    try {
+      await sqlClient`
+        CREATE TABLE IF NOT EXISTS public.guest_check_quotas (
+          guest_id_hash TEXT PRIMARY KEY,
+          fingerprint_hash TEXT NOT NULL DEFAULT '',
+          successful_checks INTEGER NOT NULL DEFAULT 0,
+          max_free_checks INTEGER NOT NULL DEFAULT 2,
+          last_service_type TEXT NOT NULL DEFAULT '',
+          linked_user_id TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sqlClient`
+        CREATE INDEX IF NOT EXISTS idx_guest_check_quotas_fingerprint
+          ON public.guest_check_quotas (fingerprint_hash)
+      `;
+      await sqlClient`
+        CREATE INDEX IF NOT EXISTS idx_guest_check_quotas_linked_user
+          ON public.guest_check_quotas (linked_user_id)
+      `;
+      await sqlClient`
+        CREATE TABLE IF NOT EXISTS public.user_free_check_usage (
+          user_id TEXT PRIMARY KEY REFERENCES public.profiles (id) ON DELETE CASCADE,
+          free_checks_used INTEGER NOT NULL DEFAULT 0,
+          max_free_checks INTEGER NOT NULL DEFAULT 1,
+          first_free_service_type TEXT NOT NULL DEFAULT '',
+          first_free_query_hash TEXT NOT NULL DEFAULT '',
+          linked_guest_id_hash TEXT,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+          updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sqlClient`
+        CREATE INDEX IF NOT EXISTS idx_user_free_check_linked_guest
+          ON public.user_free_check_usage (linked_guest_id_hash)
+      `;
+      await sqlClient`
+        CREATE TABLE IF NOT EXISTS public.free_check_events (
+          id SERIAL PRIMARY KEY,
+          actor_type TEXT NOT NULL,
+          actor_hash TEXT NOT NULL,
+          user_id TEXT,
+          guest_id_hash TEXT,
+          fingerprint_hash TEXT NOT NULL DEFAULT '',
+          service_type TEXT NOT NULL,
+          query_hash TEXT NOT NULL DEFAULT '',
+          idempotency_key TEXT NOT NULL UNIQUE,
+          consumed_free BOOLEAN NOT NULL DEFAULT TRUE,
+          status TEXT NOT NULL DEFAULT 'success',
+          created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+      `;
+      await sqlClient`
+        CREATE INDEX IF NOT EXISTS idx_free_check_events_actor
+          ON public.free_check_events (actor_type, actor_hash, created_at)
+      `;
+      await sqlClient`
+        CREATE INDEX IF NOT EXISTS idx_free_check_events_user
+          ON public.free_check_events (user_id, created_at)
+      `;
+
+      // Best-effort RLS hardening matching supabase/migrations/0004_free_check_limits.sql
+      try {
+        await sqlClient`ALTER TABLE public.guest_check_quotas ENABLE ROW LEVEL SECURITY`;
+        await sqlClient`ALTER TABLE public.user_free_check_usage ENABLE ROW LEVEL SECURITY`;
+        await sqlClient`ALTER TABLE public.free_check_events ENABLE ROW LEVEL SECURITY`;
+      } catch {
+        // Ignore if runtime DB role lacks ALTER TABLE ownership
+      }
+
+      schemaEnsured = true;
+      schemaUnavailableUntil = 0;
+      logger.info('Verified free-check quota database tables');
+      return true;
+    } catch (err) {
+      markQuotaSchemaUnavailable('ensureCheckQuotaSchema', err);
+      return false;
+    } finally {
+      schemaEnsurePromise = null;
+    }
+  })();
+
+  return schemaEnsurePromise;
+}
+
 export function resetCheckQuotaMemoryForTesting(): void {
   memGuestById.clear();
   memGuestByFingerprint.clear();
   memUserById.clear();
   memEventKeys.clear();
+  schemaEnsured = false;
+  schemaUnavailableUntil = 0;
+  schemaEnsurePromise = null;
 }
 
 // ============================================================================
@@ -268,6 +391,8 @@ export async function associateGuestWithUser(req: Request, res: Response, authUs
   }
 
   try {
+    const schemaReady = await ensureCheckQuotaSchema();
+    if (!schemaReady) return;
     await ensureProfileRecord({
       id: authUser.id,
       email: authUser.email,
@@ -316,37 +441,54 @@ export async function associateGuestWithUser(req: Request, res: Response, authUs
 // Quota Read & Pre-Check Gate (Runs BEFORE Way2API call)
 // ============================================================================
 
+function readGuestUsedCountFromMemory(guestIdHash: string | null, fingerprintHash: string): number {
+  const byId = guestIdHash ? memGuestById.get(guestIdHash)?.successfulChecks || 0 : 0;
+  const byFp = memGuestByFingerprint.get(`fp:${fingerprintHash}`)?.successfulChecks || 0;
+  return Math.max(byId, byFp);
+}
+
 async function readGuestUsedCount(guestIdHash: string | null, fingerprintHash: string): Promise<number> {
   const db = getDb();
   if (!db) {
-    const byId = guestIdHash ? memGuestById.get(guestIdHash)?.successfulChecks || 0 : 0;
-    const byFp = memGuestByFingerprint.get(`fp:${fingerprintHash}`)?.successfulChecks || 0;
+    return readGuestUsedCountFromMemory(guestIdHash, fingerprintHash);
+  }
+
+  const schemaReady = await ensureCheckQuotaSchema();
+  if (!schemaReady) {
+    return readGuestUsedCountFromMemory(guestIdHash, fingerprintHash);
+  }
+
+  try {
+    let byId = 0;
+    let byFp = 0;
+
+    if (guestIdHash) {
+      const [row] = await db
+        .select({ successfulChecks: guestCheckQuotas.successfulChecks })
+        .from(guestCheckQuotas)
+        .where(eq(guestCheckQuotas.guestIdHash, guestIdHash))
+        .limit(1);
+      byId = row?.successfulChecks ?? 0;
+    }
+
+    if (fingerprintHash) {
+      const [fpRow] = await db
+        .select({ successfulChecks: guestCheckQuotas.successfulChecks })
+        .from(guestCheckQuotas)
+        .where(eq(guestCheckQuotas.fingerprintHash, fingerprintHash))
+        .orderBy(desc(guestCheckQuotas.successfulChecks))
+        .limit(1);
+      byFp = fpRow?.successfulChecks ?? 0;
+    }
+
     return Math.max(byId, byFp);
+  } catch (err) {
+    if (isMissingQuotaSchemaError(err)) {
+      markQuotaSchemaUnavailable('readGuestUsedCount', err);
+      return readGuestUsedCountFromMemory(guestIdHash, fingerprintHash);
+    }
+    throw err;
   }
-
-  let byId = 0;
-  let byFp = 0;
-
-  if (guestIdHash) {
-    const [row] = await db
-      .select({ successfulChecks: guestCheckQuotas.successfulChecks })
-      .from(guestCheckQuotas)
-      .where(eq(guestCheckQuotas.guestIdHash, guestIdHash))
-      .limit(1);
-    byId = row?.successfulChecks ?? 0;
-  }
-
-  if (fingerprintHash) {
-    const [fpRow] = await db
-      .select({ successfulChecks: guestCheckQuotas.successfulChecks })
-      .from(guestCheckQuotas)
-      .where(eq(guestCheckQuotas.fingerprintHash, fingerprintHash))
-      .orderBy(desc(guestCheckQuotas.successfulChecks))
-      .limit(1);
-    byFp = fpRow?.successfulChecks ?? 0;
-  }
-
-  return Math.max(byId, byFp);
 }
 
 async function readUserUsedCount(userId: string): Promise<number> {
@@ -354,12 +496,26 @@ async function readUserUsedCount(userId: string): Promise<number> {
   if (!db) {
     return memUserById.get(userId)?.freeChecksUsed || 0;
   }
-  const [row] = await db
-    .select({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed })
-    .from(userFreeCheckUsage)
-    .where(eq(userFreeCheckUsage.userId, userId))
-    .limit(1);
-  return row?.freeChecksUsed ?? 0;
+
+  const schemaReady = await ensureCheckQuotaSchema();
+  if (!schemaReady) {
+    return memUserById.get(userId)?.freeChecksUsed || 0;
+  }
+
+  try {
+    const [row] = await db
+      .select({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed })
+      .from(userFreeCheckUsage)
+      .where(eq(userFreeCheckUsage.userId, userId))
+      .limit(1);
+    return row?.freeChecksUsed ?? 0;
+  } catch (err) {
+    if (isMissingQuotaSchemaError(err)) {
+      markQuotaSchemaUnavailable('readUserUsedCount', err);
+      return memUserById.get(userId)?.freeChecksUsed || 0;
+    }
+    throw err;
+  }
 }
 
 export async function getCheckQuotaStatus(params: {
@@ -429,6 +585,131 @@ export async function checkQuotaAllowed(params: {
 // Atomic Increment (Called ONLY after Way2API returns found: true && record)
 // ============================================================================
 
+function recordUserFreeCheckInMemory(params: {
+  userId: string;
+  guestIdHash: string | null;
+  fingerprintHash: string;
+  serviceType: 'vehicle' | 'dl';
+  queryHash: string;
+  idempotencyKey: string;
+  reportPrice: number;
+}): QuotaGateDecision {
+  const guestUsed = readGuestUsedCountFromMemory(params.guestIdHash, params.fingerprintHash);
+  if (memEventKeys.has(params.idempotencyKey)) {
+    const userUsed = memUserById.get(params.userId)?.freeChecksUsed || 0;
+    return {
+      allowed: true,
+      quota: buildQuotaResponse({
+        actorType: 'user',
+        guestUsed,
+        userUsed,
+        reportPrice: params.reportPrice,
+      }),
+    };
+  }
+  const existing = memUserById.get(params.userId) || {
+    userId: params.userId,
+    freeChecksUsed: 0,
+    firstFreeServiceType: '',
+    firstFreeQueryHash: '',
+    linkedGuestIdHash: params.guestIdHash,
+  };
+  if (existing.freeChecksUsed >= USER_FREE_CHECK_LIMIT) {
+    return {
+      allowed: false,
+      code: 'USER_FREE_LIMIT_REACHED',
+      httpStatus: 402,
+      message: getUserLimitMessage(params.reportPrice),
+      quota: buildQuotaResponse({
+        actorType: 'user',
+        guestUsed,
+        userUsed: existing.freeChecksUsed,
+        reportPrice: params.reportPrice,
+      }),
+    };
+  }
+  existing.freeChecksUsed += 1;
+  existing.firstFreeServiceType = existing.firstFreeServiceType || params.serviceType;
+  existing.firstFreeQueryHash = existing.firstFreeQueryHash || params.queryHash;
+  existing.linkedGuestIdHash = existing.linkedGuestIdHash || params.guestIdHash;
+  memUserById.set(params.userId, existing);
+  memEventKeys.add(params.idempotencyKey);
+
+  return {
+    allowed: true,
+    quota: buildQuotaResponse({
+      actorType: 'user',
+      guestUsed,
+      userUsed: existing.freeChecksUsed,
+      reportPrice: params.reportPrice,
+    }),
+  };
+}
+
+function recordGuestFreeCheckInMemory(params: {
+  guestIdHash: string | null;
+  safeGuestKey: string;
+  fpPrimaryKey: string;
+  fingerprintHash: string;
+  serviceType: 'vehicle' | 'dl';
+  idempotencyKey: string;
+  reportPrice: number;
+}): QuotaGateDecision {
+  if (memEventKeys.has(params.idempotencyKey)) {
+    const guestUsed = readGuestUsedCountFromMemory(params.guestIdHash, params.fingerprintHash);
+    return {
+      allowed: true,
+      quota: buildQuotaResponse({
+        actorType: 'guest',
+        guestUsed,
+        userUsed: 0,
+        reportPrice: params.reportPrice,
+      }),
+    };
+  }
+
+  const byId = memGuestById.get(params.safeGuestKey);
+  const byFp = memGuestByFingerprint.get(params.fpPrimaryKey);
+  const currentCount = Math.max(byId?.successfulChecks || 0, byFp?.successfulChecks || 0);
+
+  if (currentCount >= GUEST_FREE_CHECK_LIMIT) {
+    return {
+      allowed: false,
+      code: 'GUEST_FREE_LIMIT_REACHED',
+      httpStatus: 403,
+      message: getGuestLimitMessage(),
+      quota: buildQuotaResponse({
+        actorType: 'guest',
+        guestUsed: currentCount,
+        userUsed: 0,
+        reportPrice: params.reportPrice,
+      }),
+    };
+  }
+
+  const nextCount = currentCount + 1;
+  const nextRow: MemGuestQuota = {
+    guestIdHash: params.safeGuestKey,
+    fingerprintHash: params.fingerprintHash,
+    successfulChecks: nextCount,
+    lastServiceType: params.serviceType,
+    linkedUserId: byId?.linkedUserId || byFp?.linkedUserId || null,
+  };
+  memGuestById.set(params.safeGuestKey, nextRow);
+  memGuestByFingerprint.set(params.fpPrimaryKey, { ...nextRow, guestIdHash: params.fpPrimaryKey });
+  memEventKeys.add(params.idempotencyKey);
+
+  return {
+    allowed: true,
+    quota: buildQuotaResponse({
+      actorType: 'guest',
+      guestUsed: nextCount,
+      userUsed: 0,
+      reportPrice: params.reportPrice,
+    }),
+  };
+}
+
 export async function recordSuccessfulFreeCheck(params: {
   req: Request;
   res: Response;
@@ -445,82 +726,178 @@ export async function recordSuccessfulFreeCheck(params: {
     const idempotencyKey = `user:${params.authUser.id}:${params.serviceType}:${eventNonce}`;
     const db = getDb();
 
-    if (!db) {
-      if (memEventKeys.has(idempotencyKey)) {
-        const userUsed = memUserById.get(params.authUser.id)?.freeChecksUsed || 0;
-        const guestUsed = await readGuestUsedCount(guestIdHash, fingerprintHash);
-        return {
-          allowed: true,
-          quota: buildQuotaResponse({ actorType: 'user', guestUsed, userUsed, reportPrice }),
-        };
-      }
-      const existing = memUserById.get(params.authUser.id) || {
+    if (!db || !(await ensureCheckQuotaSchema())) {
+      return recordUserFreeCheckInMemory({
         userId: params.authUser.id,
-        freeChecksUsed: 0,
-        firstFreeServiceType: '',
-        firstFreeQueryHash: '',
-        linkedGuestIdHash: guestIdHash,
-      };
-      if (existing.freeChecksUsed >= USER_FREE_CHECK_LIMIT) {
-        const guestUsed = await readGuestUsedCount(guestIdHash, fingerprintHash);
+        guestIdHash,
+        fingerprintHash,
+        serviceType: params.serviceType,
+        queryHash: params.queryHash,
+        idempotencyKey,
+        reportPrice,
+      });
+    }
+
+    try {
+      await ensureProfileRecord({
+        id: params.authUser.id,
+        email: params.authUser.email,
+        displayName: params.authUser.displayName,
+        phoneNumber: params.authUser.phoneNumber,
+        isAdmin: params.authUser.isAdmin,
+      });
+
+      const outcome = await db.transaction(async (tx) => {
+        await tx
+          .insert(userFreeCheckUsage)
+          .values({
+            userId: params.authUser!.id,
+            freeChecksUsed: 0,
+            maxFreeChecks: USER_FREE_CHECK_LIMIT,
+            linkedGuestIdHash: guestIdHash,
+          })
+          .onConflictDoNothing();
+
+        const insertedEvent = await tx
+          .insert(freeCheckEvents)
+          .values({
+            actorType: 'user',
+            actorHash: hmacHex(`uid:${params.authUser!.id}`).slice(0, 32),
+            userId: params.authUser!.id,
+            guestIdHash,
+            fingerprintHash,
+            serviceType: params.serviceType,
+            queryHash: params.queryHash,
+            idempotencyKey,
+            consumedFree: true,
+            status: 'success',
+          })
+          .onConflictDoNothing()
+          .returning({ id: freeCheckEvents.id });
+
+        if (insertedEvent.length === 0) {
+          const [cur] = await tx
+            .select({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed })
+            .from(userFreeCheckUsage)
+            .where(eq(userFreeCheckUsage.userId, params.authUser!.id))
+            .limit(1);
+          return { allowed: true, userUsed: cur?.freeChecksUsed ?? 0 };
+        }
+
+        const updated = await tx
+          .update(userFreeCheckUsage)
+          .set({
+            freeChecksUsed: sql`${userFreeCheckUsage.freeChecksUsed} + 1`,
+            firstFreeServiceType: sql`CASE WHEN ${userFreeCheckUsage.firstFreeServiceType} = '' THEN ${params.serviceType} ELSE ${userFreeCheckUsage.firstFreeServiceType} END`,
+            firstFreeQueryHash: sql`CASE WHEN ${userFreeCheckUsage.firstFreeQueryHash} = '' THEN ${params.queryHash} ELSE ${userFreeCheckUsage.firstFreeQueryHash} END`,
+            linkedGuestIdHash: sql`COALESCE(${userFreeCheckUsage.linkedGuestIdHash}, ${guestIdHash})`,
+            updatedAt: new Date(),
+          })
+          .where(
+            and(
+              eq(userFreeCheckUsage.userId, params.authUser!.id),
+              lt(userFreeCheckUsage.freeChecksUsed, USER_FREE_CHECK_LIMIT),
+            ),
+          )
+          .returning({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed });
+
+        if (updated.length === 0) {
+          await tx.delete(freeCheckEvents).where(eq(freeCheckEvents.id, insertedEvent[0].id));
+          const [cur] = await tx
+            .select({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed })
+            .from(userFreeCheckUsage)
+            .where(eq(userFreeCheckUsage.userId, params.authUser!.id))
+            .limit(1);
+          return { allowed: false, userUsed: cur?.freeChecksUsed ?? USER_FREE_CHECK_LIMIT };
+        }
+
+        return { allowed: true, userUsed: updated[0].freeChecksUsed };
+      });
+
+      const guestUsed = await readGuestUsedCount(guestIdHash, fingerprintHash);
+      const quota = buildQuotaResponse({
+        actorType: 'user',
+        guestUsed,
+        userUsed: outcome.userUsed,
+        reportPrice,
+      });
+
+      if (!outcome.allowed) {
         return {
           allowed: false,
           code: 'USER_FREE_LIMIT_REACHED',
           httpStatus: 402,
           message: getUserLimitMessage(reportPrice),
-          quota: buildQuotaResponse({
-            actorType: 'user',
-            guestUsed,
-            userUsed: existing.freeChecksUsed,
-            reportPrice,
-          }),
+          quota,
         };
       }
-      existing.freeChecksUsed += 1;
-      existing.firstFreeServiceType = existing.firstFreeServiceType || params.serviceType;
-      existing.firstFreeQueryHash = existing.firstFreeQueryHash || params.queryHash;
-      existing.linkedGuestIdHash = existing.linkedGuestIdHash || guestIdHash;
-      memUserById.set(params.authUser.id, existing);
-      memEventKeys.add(idempotencyKey);
-
-      const guestUsed = await readGuestUsedCount(guestIdHash, fingerprintHash);
-      return {
-        allowed: true,
-        quota: buildQuotaResponse({
-          actorType: 'user',
-          guestUsed,
-          userUsed: existing.freeChecksUsed,
+      return { allowed: true, quota };
+    } catch (err) {
+      if (isMissingQuotaSchemaError(err)) {
+        markQuotaSchemaUnavailable('recordSuccessfulFreeCheck:user', err);
+        return recordUserFreeCheckInMemory({
+          userId: params.authUser.id,
+          guestIdHash,
+          fingerprintHash,
+          serviceType: params.serviceType,
+          queryHash: params.queryHash,
+          idempotencyKey,
           reportPrice,
-        }),
-      };
+        });
+      }
+      throw err;
     }
+  }
 
-    await ensureProfileRecord({
-      id: params.authUser.id,
-      email: params.authUser.email,
-      displayName: params.authUser.displayName,
-      phoneNumber: params.authUser.phoneNumber,
-      isAdmin: params.authUser.isAdmin,
+  // Guest atomic increment (cookie ID + fingerprint resistant tracking)
+  const { guestIdHash, fingerprintHash } = readOrIssueGuestIdentity(params.req, params.res, true);
+  const safeGuestKey = guestIdHash || `fp:${fingerprintHash}`;
+  const fpPrimaryKey = `fp:${fingerprintHash}`;
+  const idempotencyKey = `guest:${safeGuestKey}:${params.serviceType}:${eventNonce}`;
+  const db = getDb();
+
+  if (!db || !(await ensureCheckQuotaSchema())) {
+    return recordGuestFreeCheckInMemory({
+      guestIdHash,
+      safeGuestKey,
+      fpPrimaryKey,
+      fingerprintHash,
+      serviceType: params.serviceType,
+      idempotencyKey,
+      reportPrice,
     });
+  }
 
+  try {
     const outcome = await db.transaction(async (tx) => {
+      // Ensure rows exist for both signed cookie key and privacy-preserving fingerprint key
       await tx
-        .insert(userFreeCheckUsage)
+        .insert(guestCheckQuotas)
         .values({
-          userId: params.authUser!.id,
-          freeChecksUsed: 0,
-          maxFreeChecks: USER_FREE_CHECK_LIMIT,
-          linkedGuestIdHash: guestIdHash,
+          guestIdHash: safeGuestKey,
+          fingerprintHash,
+          successfulChecks: 0,
+          maxFreeChecks: GUEST_FREE_CHECK_LIMIT,
+        })
+        .onConflictDoNothing();
+
+      await tx
+        .insert(guestCheckQuotas)
+        .values({
+          guestIdHash: fpPrimaryKey,
+          fingerprintHash,
+          successfulChecks: 0,
+          maxFreeChecks: GUEST_FREE_CHECK_LIMIT,
         })
         .onConflictDoNothing();
 
       const insertedEvent = await tx
         .insert(freeCheckEvents)
         .values({
-          actorType: 'user',
-          actorHash: hmacHex(`uid:${params.authUser!.id}`).slice(0, 32),
-          userId: params.authUser!.id,
-          guestIdHash,
+          actorType: 'guest',
+          actorHash: safeGuestKey,
+          userId: null,
+          guestIdHash: safeGuestKey,
           fingerprintHash,
           serviceType: params.serviceType,
           queryHash: params.queryHash,
@@ -532,222 +909,81 @@ export async function recordSuccessfulFreeCheck(params: {
         .returning({ id: freeCheckEvents.id });
 
       if (insertedEvent.length === 0) {
-        const [cur] = await tx
-          .select({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed })
-          .from(userFreeCheckUsage)
-          .where(eq(userFreeCheckUsage.userId, params.authUser!.id))
-          .limit(1);
-        return { allowed: true, userUsed: cur?.freeChecksUsed ?? 0 };
+        const used = await readGuestUsedCount(safeGuestKey, fingerprintHash);
+        return { allowed: true, guestUsed: used };
       }
 
-      const updated = await tx
-        .update(userFreeCheckUsage)
+      // Read locked counts inside transaction to prevent race condition bypass
+      const lockedRows = await tx.execute(
+        sql`SELECT guest_id_hash, successful_checks
+            FROM public.guest_check_quotas
+            WHERE guest_id_hash IN (${safeGuestKey}, ${fpPrimaryKey})
+               OR fingerprint_hash = ${fingerprintHash}
+            FOR UPDATE`,
+      );
+      const rowArray = Array.isArray(lockedRows) ? lockedRows : [];
+      const maxUsed = rowArray.reduce(
+        (max, r) => Math.max(max, Number((r as { successful_checks?: number }).successful_checks || 0)),
+        0,
+      );
+
+      if (maxUsed >= GUEST_FREE_CHECK_LIMIT) {
+        await tx.delete(freeCheckEvents).where(eq(freeCheckEvents.id, insertedEvent[0].id));
+        return { allowed: false, guestUsed: maxUsed };
+      }
+
+      const nextCount = maxUsed + 1;
+      await tx
+        .update(guestCheckQuotas)
         .set({
-          freeChecksUsed: sql`${userFreeCheckUsage.freeChecksUsed} + 1`,
-          firstFreeServiceType: sql`CASE WHEN ${userFreeCheckUsage.firstFreeServiceType} = '' THEN ${params.serviceType} ELSE ${userFreeCheckUsage.firstFreeServiceType} END`,
-          firstFreeQueryHash: sql`CASE WHEN ${userFreeCheckUsage.firstFreeQueryHash} = '' THEN ${params.queryHash} ELSE ${userFreeCheckUsage.firstFreeQueryHash} END`,
-          linkedGuestIdHash: sql`COALESCE(${userFreeCheckUsage.linkedGuestIdHash}, ${guestIdHash})`,
+          successfulChecks: nextCount,
+          lastServiceType: params.serviceType,
           updatedAt: new Date(),
         })
-        .where(
-          and(
-            eq(userFreeCheckUsage.userId, params.authUser!.id),
-            lt(userFreeCheckUsage.freeChecksUsed, USER_FREE_CHECK_LIMIT),
-          ),
-        )
-        .returning({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed });
+        .where(eq(guestCheckQuotas.guestIdHash, safeGuestKey));
 
-      if (updated.length === 0) {
-        await tx.delete(freeCheckEvents).where(eq(freeCheckEvents.id, insertedEvent[0].id));
-        const [cur] = await tx
-          .select({ freeChecksUsed: userFreeCheckUsage.freeChecksUsed })
-          .from(userFreeCheckUsage)
-          .where(eq(userFreeCheckUsage.userId, params.authUser!.id))
-          .limit(1);
-        return { allowed: false, userUsed: cur?.freeChecksUsed ?? USER_FREE_CHECK_LIMIT };
-      }
+      await tx
+        .update(guestCheckQuotas)
+        .set({
+          successfulChecks: nextCount,
+          lastServiceType: params.serviceType,
+          updatedAt: new Date(),
+        })
+        .where(eq(guestCheckQuotas.guestIdHash, fpPrimaryKey));
 
-      return { allowed: true, userUsed: updated[0].freeChecksUsed };
+      return { allowed: true, guestUsed: nextCount };
     });
 
-    const guestUsed = await readGuestUsedCount(guestIdHash, fingerprintHash);
     const quota = buildQuotaResponse({
-      actorType: 'user',
-      guestUsed,
-      userUsed: outcome.userUsed,
+      actorType: 'guest',
+      guestUsed: outcome.guestUsed,
+      userUsed: 0,
       reportPrice,
     });
 
     if (!outcome.allowed) {
       return {
         allowed: false,
-        code: 'USER_FREE_LIMIT_REACHED',
-        httpStatus: 402,
-        message: getUserLimitMessage(reportPrice),
+        code: 'GUEST_FREE_LIMIT_REACHED',
+        httpStatus: 403,
+        message: getGuestLimitMessage(),
         quota,
       };
     }
     return { allowed: true, quota };
-  }
-
-  // Guest atomic increment (cookie ID + fingerprint resistant tracking)
-  const { guestIdHash, fingerprintHash } = readOrIssueGuestIdentity(params.req, params.res, true);
-  const safeGuestKey = guestIdHash || `fp:${fingerprintHash}`;
-  const fpPrimaryKey = `fp:${fingerprintHash}`;
-  const idempotencyKey = `guest:${safeGuestKey}:${params.serviceType}:${eventNonce}`;
-  const db = getDb();
-
-  if (!db) {
-    if (memEventKeys.has(idempotencyKey)) {
-      const guestUsed = await readGuestUsedCount(guestIdHash, fingerprintHash);
-      return {
-        allowed: true,
-        quota: buildQuotaResponse({ actorType: 'guest', guestUsed, userUsed: 0, reportPrice }),
-      };
-    }
-
-    const byId = memGuestById.get(safeGuestKey);
-    const byFp = memGuestByFingerprint.get(fpPrimaryKey);
-    const currentCount = Math.max(byId?.successfulChecks || 0, byFp?.successfulChecks || 0);
-
-    if (currentCount >= GUEST_FREE_CHECK_LIMIT) {
-      return {
-        allowed: false,
-        code: 'GUEST_FREE_LIMIT_REACHED',
-        httpStatus: 403,
-        message: getGuestLimitMessage(),
-        quota: buildQuotaResponse({
-          actorType: 'guest',
-          guestUsed: currentCount,
-          userUsed: 0,
-          reportPrice,
-        }),
-      };
-    }
-
-    const nextCount = currentCount + 1;
-    const nextRow: MemGuestQuota = {
-      guestIdHash: safeGuestKey,
-      fingerprintHash,
-      successfulChecks: nextCount,
-      lastServiceType: params.serviceType,
-      linkedUserId: byId?.linkedUserId || byFp?.linkedUserId || null,
-    };
-    memGuestById.set(safeGuestKey, nextRow);
-    memGuestByFingerprint.set(fpPrimaryKey, { ...nextRow, guestIdHash: fpPrimaryKey });
-    memEventKeys.add(idempotencyKey);
-
-    return {
-      allowed: true,
-      quota: buildQuotaResponse({
-        actorType: 'guest',
-        guestUsed: nextCount,
-        userUsed: 0,
-        reportPrice,
-      }),
-    };
-  }
-
-  const outcome = await db.transaction(async (tx) => {
-    // Ensure rows exist for both signed cookie key and privacy-preserving fingerprint key
-    await tx
-      .insert(guestCheckQuotas)
-      .values({
-        guestIdHash: safeGuestKey,
-        fingerprintHash,
-        successfulChecks: 0,
-        maxFreeChecks: GUEST_FREE_CHECK_LIMIT,
-      })
-      .onConflictDoNothing();
-
-    await tx
-      .insert(guestCheckQuotas)
-      .values({
-        guestIdHash: fpPrimaryKey,
-        fingerprintHash,
-        successfulChecks: 0,
-        maxFreeChecks: GUEST_FREE_CHECK_LIMIT,
-      })
-      .onConflictDoNothing();
-
-    const insertedEvent = await tx
-      .insert(freeCheckEvents)
-      .values({
-        actorType: 'guest',
-        actorHash: safeGuestKey,
-        userId: null,
-        guestIdHash: safeGuestKey,
+  } catch (err) {
+    if (isMissingQuotaSchemaError(err)) {
+      markQuotaSchemaUnavailable('recordSuccessfulFreeCheck:guest', err);
+      return recordGuestFreeCheckInMemory({
+        guestIdHash,
+        safeGuestKey,
+        fpPrimaryKey,
         fingerprintHash,
         serviceType: params.serviceType,
-        queryHash: params.queryHash,
         idempotencyKey,
-        consumedFree: true,
-        status: 'success',
-      })
-      .onConflictDoNothing()
-      .returning({ id: freeCheckEvents.id });
-
-    if (insertedEvent.length === 0) {
-      const used = await readGuestUsedCount(safeGuestKey, fingerprintHash);
-      return { allowed: true, guestUsed: used };
+        reportPrice,
+      });
     }
-
-    // Read locked counts inside transaction to prevent race condition bypass
-    const lockedRows = await tx.execute(
-      sql`SELECT guest_id_hash, successful_checks
-          FROM public.guest_check_quotas
-          WHERE guest_id_hash IN (${safeGuestKey}, ${fpPrimaryKey})
-             OR fingerprint_hash = ${fingerprintHash}
-          FOR UPDATE`,
-    );
-    const rowArray = Array.isArray(lockedRows) ? lockedRows : [];
-    const maxUsed = rowArray.reduce(
-      (max, r) => Math.max(max, Number((r as { successful_checks?: number }).successful_checks || 0)),
-      0,
-    );
-
-    if (maxUsed >= GUEST_FREE_CHECK_LIMIT) {
-      await tx.delete(freeCheckEvents).where(eq(freeCheckEvents.id, insertedEvent[0].id));
-      return { allowed: false, guestUsed: maxUsed };
-    }
-
-    const nextCount = maxUsed + 1;
-    await tx
-      .update(guestCheckQuotas)
-      .set({
-        successfulChecks: nextCount,
-        lastServiceType: params.serviceType,
-        updatedAt: new Date(),
-      })
-      .where(eq(guestCheckQuotas.guestIdHash, safeGuestKey));
-
-    await tx
-      .update(guestCheckQuotas)
-      .set({
-        successfulChecks: nextCount,
-        lastServiceType: params.serviceType,
-        updatedAt: new Date(),
-      })
-      .where(eq(guestCheckQuotas.guestIdHash, fpPrimaryKey));
-
-    return { allowed: true, guestUsed: nextCount };
-  });
-
-  const quota = buildQuotaResponse({
-    actorType: 'guest',
-    guestUsed: outcome.guestUsed,
-    userUsed: 0,
-    reportPrice,
-  });
-
-  if (!outcome.allowed) {
-    return {
-      allowed: false,
-      code: 'GUEST_FREE_LIMIT_REACHED',
-      httpStatus: 403,
-      message: getGuestLimitMessage(),
-      quota,
-    };
+    throw err;
   }
-  return { allowed: true, quota };
 }
