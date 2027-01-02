@@ -53,17 +53,53 @@ async function bootstrap() {
     startMaintenanceJobs();
   });
 
-  const shutdown = (signal: string) => {
-    logger.info('Graceful shutdown initiated', { signal });
-    stopMaintenanceJobs();
-    server.close(() => {
-      void closeDatabasePool().finally(() => process.exit(0));
+  // Match timeouts above Render/Cloudflare proxy idle keep-alive (typically 60s)
+  // to prevent intermittent 502 Bad Gateway from socket close races.
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 66_000;
+  server.requestTimeout = 60_000;
+
+  server.on('error', (err) => {
+    logger.error('HTTP server error', {
+      message: err instanceof Error ? err.message : String(err),
     });
-    setTimeout(() => process.exit(1), 10_000).unref();
+  });
+
+  let shuttingDown = false;
+  const shutdown = (signal: string, exitCode = 0) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.info('Graceful shutdown initiated', { signal, exitCode });
+    stopMaintenanceJobs();
+    const forceTimer = setTimeout(() => process.exit(exitCode || 1), 10_000);
+    forceTimer.unref?.();
+    server.close(() => {
+      void closeDatabasePool()
+        .catch(() => undefined)
+        .finally(() => {
+          clearTimeout(forceTimer);
+          process.exit(exitCode);
+        });
+    });
   };
 
-  process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('SIGTERM', () => shutdown('SIGTERM'));
+  process.on('unhandledRejection', (reason) => {
+    logger.error('Unhandled promise rejection', {
+      message: reason instanceof Error ? reason.message : String(reason),
+      stack: reason instanceof Error ? reason.stack : undefined,
+    });
+  });
+
+  process.on('uncaughtException', (err) => {
+    logger.error('Uncaught exception — initiating shutdown', {
+      message: err instanceof Error ? err.message : String(err),
+      stack: err instanceof Error ? err.stack : undefined,
+    });
+    shutdown('uncaughtException', 1);
+  });
+
+  process.on('SIGINT', () => shutdown('SIGINT', 0));
+  process.on('SIGTERM', () => shutdown('SIGTERM', 0));
 }
 
 void bootstrap().catch((err) => {

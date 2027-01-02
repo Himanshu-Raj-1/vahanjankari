@@ -24,7 +24,9 @@ export function getDb(): DrizzleDb | null {
         : 'require',
       max: 10,
       idle_timeout: 20,
-      connect_timeout: 25,
+      connect_timeout: 10,
+      max_lifetime: 60 * 15,
+      keep_alive: 15,
       prepare: false, // Required for Supabase PgBouncer Transaction Pooler compatibility
     });
     drizzleInstance = drizzle(sqlClient, { schema });
@@ -98,7 +100,18 @@ export async function checkDatabaseHealth(): Promise<{
     if (!sql) {
       return { configured: false, connected: false, message: 'PostgreSQL client not initialized.' };
     }
-    await sql`SELECT 1`;
+    let probeTimer: NodeJS.Timeout | undefined;
+    try {
+      await Promise.race([
+        sql`SELECT 1`,
+        new Promise<never>((_, reject) => {
+          probeTimer = setTimeout(() => reject(new Error('DB health probe timeout')), 4_000);
+          probeTimer.unref?.();
+        }),
+      ]);
+    } finally {
+      if (probeTimer) clearTimeout(probeTimer);
+    }
     const okResult = {
       configured: true,
       connected: true,
@@ -126,8 +139,13 @@ export async function checkDatabaseHealth(): Promise<{
 
 export async function closeDatabasePool(): Promise<void> {
   if (sqlClient) {
-    await sqlClient.end({ timeout: 5 });
+    const client = sqlClient;
     sqlClient = null;
     drizzleInstance = null;
+    try {
+      await client.end({ timeout: 5 });
+    } catch {
+      // Ignore pool close errors during shutdown
+    }
   }
 }

@@ -57,10 +57,17 @@ describe('VahanJankari Supabase Backend Integration & Security Suite', () => {
   it('serves /api/health, /api/openapi.json, /api/docs, /robots.txt, and /sitemap.xml without FASTag/eChallan', async () => {
     const app = createApp();
 
+    const healthStart = Date.now();
     const health = await request(app).get('/api/health');
     expect(health.status).toBe(200);
+    expect(Date.now() - healthStart).toBeLessThan(5_000);
     expect(['ok', 'degraded']).toContain(health.body.status);
     expect(health.body.services).toBeDefined();
+    expect(health.body.database).toBeDefined();
+    expect(health.body.supabase).toBeDefined();
+    expect(health.body.cashfree).toBeDefined();
+    expect(health.body.way2api).toBeDefined();
+    expect(typeof health.body.defaultReportPrice).toBe('number');
 
     const openapi = await request(app).get('/api/openapi.json');
     expect(openapi.status).toBe(200);

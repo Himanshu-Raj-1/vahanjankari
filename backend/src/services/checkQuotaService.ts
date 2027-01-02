@@ -59,6 +59,23 @@ const memGuestById = new Map<string, MemGuestQuota>();
 const memGuestByFingerprint = new Map<string, MemGuestQuota>();
 const memUserById = new Map<string, MemUserQuota>();
 const memEventKeys = new Set<string>();
+const MAX_MEM_QUOTA_ENTRIES = 5_000;
+
+function setBoundedMap<K, V>(map: Map<K, V>, key: K, value: V): void {
+  if (!map.has(key) && map.size >= MAX_MEM_QUOTA_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, value);
+}
+
+function addBoundedSet<T>(set: Set<T>, value: T): void {
+  if (!set.has(value) && set.size >= MAX_MEM_QUOTA_ENTRIES) {
+    const oldestValue = set.values().next().value;
+    if (oldestValue !== undefined) set.delete(oldestValue);
+  }
+  set.add(value);
+}
 
 const SCHEMA_RETRY_COOLDOWN_MS = 60_000;
 let schemaEnsured = false;
@@ -632,8 +649,8 @@ function recordUserFreeCheckInMemory(params: {
   existing.firstFreeServiceType = existing.firstFreeServiceType || params.serviceType;
   existing.firstFreeQueryHash = existing.firstFreeQueryHash || params.queryHash;
   existing.linkedGuestIdHash = existing.linkedGuestIdHash || params.guestIdHash;
-  memUserById.set(params.userId, existing);
-  memEventKeys.add(params.idempotencyKey);
+  setBoundedMap(memUserById, params.userId, existing);
+  addBoundedSet(memEventKeys, params.idempotencyKey);
 
   return {
     allowed: true,
@@ -695,9 +712,9 @@ function recordGuestFreeCheckInMemory(params: {
     lastServiceType: params.serviceType,
     linkedUserId: byId?.linkedUserId || byFp?.linkedUserId || null,
   };
-  memGuestById.set(params.safeGuestKey, nextRow);
-  memGuestByFingerprint.set(params.fpPrimaryKey, { ...nextRow, guestIdHash: params.fpPrimaryKey });
-  memEventKeys.add(params.idempotencyKey);
+  setBoundedMap(memGuestById, params.safeGuestKey, nextRow);
+  setBoundedMap(memGuestByFingerprint, params.fpPrimaryKey, { ...nextRow, guestIdHash: params.fpPrimaryKey });
+  addBoundedSet(memEventKeys, params.idempotencyKey);
 
   return {
     allowed: true,

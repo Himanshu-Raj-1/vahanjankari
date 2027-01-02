@@ -7,6 +7,7 @@ import { buildOpenApiSpec, renderSwaggerUiHtml } from './docs/openapi.js';
 import { getCashfreePublicConfig } from './integrations/cashfree.js';
 import { applySecurityMiddleware, generalApiLimiter } from './middleware/security.js';
 import {
+  DEFAULT_PORTAL_SETTINGS,
   getPortalSettingsRepo,
   getSeoGlobalRepo,
   getSeoPagesRepo,
@@ -34,21 +35,47 @@ export function createApp(options: CreateAppOptions = {}): Express {
   const app = express();
   applySecurityMiddleware(app);
 
-  // Prevent indexing of API endpoints and apply general rate limiter (except webhook ingestion)
+  const withTimeoutFallback = <T,>(promise: Promise<T>, ms: number, fallback: T): Promise<T> => {
+    let timer: NodeJS.Timeout | undefined;
+    return Promise.race([
+      promise,
+      new Promise<T>((resolve) => {
+        timer = setTimeout(() => resolve(fallback), ms);
+        timer.unref?.();
+      }),
+    ])
+      .catch(() => fallback)
+      .finally(() => {
+        if (timer) clearTimeout(timer);
+      });
+  };
+
+  // Prevent indexing of API endpoints and apply general rate limiter
+  // (exempt webhook ingestion and health/readiness probes so orchestrator checks never get 429)
   app.use('/api', (req, res, next) => {
     res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-    if (req.path === '/webhooks/cashfree') return next();
+    if (
+      req.path === '/webhooks/cashfree' ||
+      req.path === '/health' ||
+      req.path === '/ready'
+    ) {
+      return next();
+    }
     return generalApiLimiter(req, res, next);
   });
 
-  // Health probe (always returns 200 with secret-free subsystem status)
+  // Health probe (always returns 200 promptly with secret-free subsystem status)
   app.get(
     '/api/health',
     asyncHandler(async (_req, res) => {
       const cfg = getEnvConfig();
       const [dbHealth, settings] = await Promise.all([
         checkDatabaseHealth(),
-        getPortalSettingsRepo(),
+        withTimeoutFallback(
+          getPortalSettingsRepo(),
+          3_000,
+          { ...DEFAULT_PORTAL_SETTINGS, updatedAt: null },
+        ),
       ]);
 
       res.status(200).json({
@@ -288,13 +315,24 @@ export function createApp(options: CreateAppOptions = {}): Express {
             cachedIndexHtml ||
             (fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : '');
           if (template) {
-            const { html: rendered, seo } = await injectSeoIntoHtmlWithMeta(template, req.path);
+            const seoResult = await withTimeoutFallback(
+              injectSeoIntoHtmlWithMeta(template, req.path),
+              3_500,
+              null,
+            );
             res.setHeader('Content-Type', 'text/html; charset=utf-8');
             res.setHeader('Cache-Control', 'no-cache');
-            if (isPrivateRoute(req.path) || /\bnoindex\b/i.test(seo.robots)) {
-              res.setHeader('X-Robots-Tag', seo.robots);
+            if (seoResult) {
+              if (isPrivateRoute(req.path) || /\bnoindex\b/i.test(seoResult.seo.robots)) {
+                res.setHeader('X-Robots-Tag', seoResult.seo.robots);
+              }
+              res.send(seoResult.html);
+            } else {
+              if (isPrivateRoute(req.path)) {
+                res.setHeader('X-Robots-Tag', 'noindex, nofollow, noarchive');
+              }
+              res.send(template);
             }
-            res.send(rendered);
             return;
           }
           res.status(404).send('Frontend build not found. Run npm run build.');
